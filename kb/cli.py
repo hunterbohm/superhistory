@@ -102,14 +102,19 @@ def source_names(config, name):
 
 @reads_db
 def cmd_search(db, paths, config, args):
-    print(header(db, config))
-    print(DATA_NOTE + "\n")
     names = source_names(config, args.source)
+    excluded = () if (names or args.include_all) else config.excluded_sources()
+    print(header(db, config))
+    print(DATA_NOTE)
+    if excluded:
+        print(f"Excluding: {', '.join(excluded)} (pass --all to include).")
+    print()
     if args.no_rerank:
-        hits = search.search(db, args.query, args.after, names, args.limit, history=args.history)
+        hits = search.search(db, args.query, args.after, names, args.limit, history=args.history,
+                             exclude_sources=excluded)
     else:
         hits = rerank.rerank(db, config, args.query, after=args.after, sources=names, limit=args.limit,
-                             history=args.history)
+                             history=args.history, exclude_sources=excluded)
     if not hits:
         print("No matches. Try other distinctive words.")
     files = {s.name for s in config.sources if s.type_name in FILE_TYPES}
@@ -1105,6 +1110,8 @@ def parser():
                    help="also show decisions a newer one replaced, or that you rejected")
     s.add_argument("--no-rerank", action="store_true",
                    help="keep the keyword order even when [search] rerank is on in the config")
+    s.add_argument("--all", dest="include_all", action="store_true",
+                   help="also search sources listed in [search] exclude_sources")
     s.set_defaults(fn=cmd_search)
     g = sub.add_parser("get", help="print the stored text of a search hit's item, a page at a time")
     g.add_argument("id", type=int)

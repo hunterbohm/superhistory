@@ -90,7 +90,7 @@ def fts_query(text):
     return " OR ".join(fts_terms(text))
 
 
-def _ranked(db, match, after, sources, n, before=None, notes=(), note_n=0):
+def _ranked(db, match, after, sources, n, before=None, notes=(), note_n=0, exclude_sources=()):
     """Best-first row ids for the summary list (doc, segment and atom rows), the raw list, and the notes list (rows of
     any kind from the sources named in `notes`, `note_n` places), one per item in each, so one long session can't fill
     a list. One full-text match feeds all three: scoring every matching row is most of a search's time."""
@@ -101,14 +101,15 @@ def _ranked(db, match, after, sources, n, before=None, notes=(), note_n=0):
     if len(best) <= TOP_ROWS or best[TOP_ROWS - 1][1] != best[TOP_ROWS][1]:
         # json_extract, not ->>, which needs SQLite 3.38 (Ubuntu 22.04's Python has 3.37).
         rows = "SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS score FROM json_each(?)"
-        lists = _grouped(db, rows, json.dumps(best[:TOP_ROWS]), after, sources, n, before, notes, note_n)
+        lists = _grouped(db, rows, json.dumps(best[:TOP_ROWS]), after, sources, n, before, notes, note_n,
+                         exclude_sources)
         if len(best) <= TOP_ROWS or (min(map(len, lists[:2])) >= n and (not notes or len(lists[2]) >= note_n)):
             return lists
     rows = "SELECT rowid AS id, bm25(docs_fts, 4.0, 1.0) AS score FROM docs_fts WHERE docs_fts MATCH ?"
-    return _grouped(db, rows, match, after, sources, n, before, notes, note_n)
+    return _grouped(db, rows, match, after, sources, n, before, notes, note_n, exclude_sources)
 
 
-def _grouped(db, rows, rows_arg, after, sources, n, before, notes=(), note_n=0):
+def _grouped(db, rows, rows_arg, after, sources, n, before, notes=(), note_n=0, exclude_sources=()):
     """The three lists from `rows`, a query of (id, score) taking one argument: the best row of each item, best first,
     ties by row id so every run orders them the same. The summary and raw lists keep `n` places each, the notes list
     `note_n`."""
@@ -126,6 +127,9 @@ def _grouped(db, rows, rows_arg, after, sources, n, before, notes=(), note_n=0):
     if sources:
         sql += f" AND d.source IN ({','.join('?' * len(sources))})"
         args += list(sources)
+    if exclude_sources:
+        sql += f" AND d.source NOT IN ({','.join('?' * len(exclude_sources))})"
+        args += list(exclude_sources)
     # One row per item before the limit: a session with hundreds of matching rows would otherwise take every slot.
     # MATERIALIZED keeps bm25() inside the full-text query, the only place SQLite allows it. Lane 0 is the summary
     # list, 1 the raw list, 2 the notes list, which holds a note's rows a second time.
@@ -297,22 +301,27 @@ def _helpers(db, items):
     return found
 
 
-def search(db, query, after=None, sources=(), limit=10, before=None, keep=None, history=False, types=None):
+def search(db, query, after=None, sources=(), limit=10, before=None, keep=None, history=False, types=None,
+           exclude_sources=()):
     """sources: names to search in, or () for every source.
     before: an ISO time; the search then sees only older items and ranks recency from that time.
     keep: a test on each hit, applied before the limit so skipped hits don't use up slots.
     history: also find decisions a newer one replaced or the owner rejected, which are left out by default; such a hit
     names what replaced it in hit["replaced_by"].
     types: {source name: type name}, which say which records are kept notes and which go out of date fast; by default
-    the user's config (source_types())."""
+    the user's config (source_types()).
+    exclude_sources: source names to leave out of the search."""
     terms = fts_terms(query)
     if not terms:
         return []
     match = " OR ".join(terms)
     fused = {}
     types = source_types() if types is None else types
-    notes = tuple(sorted(n for n, t in types.items() if t == "notes" and (not sources or n in sources)))
-    summary, raw, noted = _ranked(db, match, after, tuple(sources), CANDIDATES, before, notes, NOTE_CANDIDATES)
+    excluded = tuple(exclude_sources)
+    notes = tuple(sorted(n for n, t in types.items()
+                         if t == "notes" and (not sources or n in sources) and n not in excluded))
+    summary, raw, noted = _ranked(db, match, after, tuple(sources), CANDIDATES, before, notes, NOTE_CANDIDATES,
+                                  excluded)
     alone = _unsummarized(db, raw)
     for ids, weight in ((summary, 1.0), (raw, RAW_WEIGHT)):
         for rank, rid in enumerate(ids, 1):
@@ -429,12 +438,13 @@ def _when(ts):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def search_stores(stores, query, after=None, sources=(), limit=10, before=None, keep=None, history=False):
+def search_stores(stores, query, after=None, sources=(), limit=10, before=None, keep=None, history=False,
+                  exclude_sources=()):
     """search() in each of several stores, merged best first. `stores` is [(label, db), ...]. Row ids are unique only
     within one store, so each hit names its store in hit["store"]."""
     hits = []
     for label, db in stores:
-        for hit in search(db, query, after, sources, limit, before, keep, history):
+        for hit in search(db, query, after, sources, limit, before, keep, history, exclude_sources=exclude_sources):
             hits.append({**hit, "store": label})
     return sorted(hits, key=lambda h: -h["score"])[:limit]
 

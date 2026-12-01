@@ -15,6 +15,7 @@
     [search]                      # `superhistory search` and the MCP search tool
     rerank = true                 # the [ai] model orders the keyword hits; default false
     wiki_source = "wiki"          # a source whose pages the model may open when the hits do not answer
+    exclude_sources = ["codex"]   # sources left out of search unless `--source` or `--all` asks for them
     [sources.notes]               # one table per source; its name is what `superhistory search --source` takes
     type = "notes"                # default: the table name
     path = "~/Notes"
@@ -170,18 +171,26 @@ class DecisionSettings:
 class SearchSettings:
     """With rerank on, a search of two or more words asks the [ai] model to order rerank_pool keyword hits, and with
     smart_retry, when none of them answers, to open up to two of wiki_source's pages or search once more (kb.rerank).
-    Each call has rerank_timeout seconds; a failed one leaves the keyword order."""
+    Each call has rerank_timeout seconds; a failed one leaves the keyword order.
+    exclude_sources names sources (or source types) left out of default searches until `--source` or `--all` asks for
+    them."""
     rerank: bool = False
     rerank_pool: int = 35
     rerank_timeout: int = 8
     smart_retry: bool = True
     wiki_source: str = ""
+    exclude_sources: Tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.rerank_pool < 5:
             raise ValueError("rerank_pool: must be at least 5")
         if self.rerank_timeout < 1:
             raise ValueError("rerank_timeout: must be at least 1")
+        for name in self.exclude_sources:
+            if not NAME_RE.match(name):
+                raise ValueError("exclude_sources: each name uses lowercase letters, digits, - and _, up to 40 characters")
+            if holds_secret(name):
+                raise ValueError("exclude_sources: this name looks like a secret; use a plain name")
 
 
 @dataclass(frozen=True)
@@ -216,6 +225,17 @@ class Config:
 
     def host(self, name):
         return next((h for h in self.hosts if h.name == name), None)
+
+    def excluded_sources(self):
+        """Source names left out of default searches: each entry in search.exclude_sources expanded through configured
+        source types (like `--source`), in order without duplicates."""
+        out = []
+        for wanted in self.search.exclude_sources:
+            matched = [s.name for s in self.sources if wanted in (s.name, s.type_name)]
+            for name in matched or [wanted]:
+                if name not in out:
+                    out.append(name)
+        return tuple(out)
 
     def account_keys(self):
         """{source name: account key} for the sources that read an online account (SourceType.account). A key names

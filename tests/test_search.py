@@ -472,6 +472,38 @@ class SearchTest(TempDB):
         self.assertEqual(len(self.titles("otter")), 3)
         self.assertEqual(self.titles("otter", sources=("nope",)), [])
 
+    def test_exclude_sources_hides_matching_sources_and_drops_excluded_notes_lane(self):
+        self.add("a", "otter", title="mail", source="gmail")
+        self.add("b", "otter", title="note", source="vault")
+        self.add("c", long_body("otter"), title="session", source="claude_code")
+        self.assertEqual(sorted(self.titles("otter", exclude_sources=("claude_code",))), ["mail", "note"])
+        self.assertEqual(self.titles("otter", exclude_sources=("claude_code", "vault")), ["mail"])
+        self.assertEqual(self.titles("otter", sources=("gmail", "vault"), exclude_sources=("vault",)), ["mail"])
+        # Excluding a notes source omits it from the notes lane too, so the TOP_ROWS fast path stays fast.
+        for i in range(20):
+            self.add(f"m{i}", f"otter report {i} " + "otter " * i, title=f"m{i}", source="gmail")
+            self.add(f"l{i}", f"otter long {i}. " + "otter notes " * (300 + 40 * i), title=f"l{i}", source="gmail")
+        total = self.db.execute('SELECT count(*) FROM docs_fts WHERE docs_fts MATCH \'"otter"\'').fetchone()[0]
+        self.assertGreater(total, 60, "more matching rows than TOP_ROWS so the cut is real")
+        with mock.patch.object(search, "CANDIDATES", 3), mock.patch.object(search, "NOTE_CANDIDATES", 3), \
+                mock.patch.object(search, "TOP_ROWS", 60), \
+                mock.patch.object(search, "_grouped", wraps=search._grouped) as grouped:
+            hits = search.search(self.db, "otter", types={"vault": "notes"}, exclude_sources=("vault",))
+        self.assertTrue(hits)
+        self.assertNotIn("vault", {h["source"] for h in hits})
+        self.assertEqual(grouped.call_count, 1)
+
+    def test_search_stores_passes_exclude_sources(self):
+        other = store.connect(os.path.join(self.tmp.name, "other-excl.sqlite"))
+        self.addCleanup(other.close)
+        self.add("a", "heron note", title="keep", source="notes")
+        self.add("b", "heron chat", title="skip-here", source="codex")
+        store.store_item(other, "codex", "c", iso(), "skip-there", "heron chat", {})
+        store.store_item(other, "gmail", "d", iso(), "keep-there", "heron mail", {})
+        other.commit()
+        hits = search.search_stores([("mine", self.db), ("team", other)], "heron", exclude_sources=("codex",))
+        self.assertEqual(sorted(h["title"] for h in hits), ["keep", "keep-there"])
+
     def test_limit(self):
         for i in range(15):
             self.add(f"i{i}", "badger", title=f"b{i}")
@@ -502,7 +534,8 @@ class SearchTest(TempDB):
             self.add(f"item{i}", f"deploy notes {i} " + "deploy " * (i % 7) + ("rollback" if i % 4 == 0 else ""),
                      title=f"item{i}", ts=f"2026-10-{i % 28 + 1:02d}T00:00:00Z", source="a" if i % 2 else "b")
         queries = [("deploy rollback", {}), ("deploy", {"after": "2026-10-15T00:00:00Z"}),
-                   ("deploy", {"sources": ("a",)}), ("rollback", {"before": "2026-10-10T00:00:00Z"}),
+                   ("deploy", {"sources": ("a",)}), ("deploy", {"exclude_sources": ("a",)}),
+                   ("rollback", {"before": "2026-10-10T00:00:00Z"}),
                    ("deploy rollback", {"types": {"a": "notes"}})]
         for query, kw in queries:
             with self.subTest(query=query, **kw), mock.patch.object(search, "CANDIDATES", 4), \

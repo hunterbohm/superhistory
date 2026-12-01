@@ -237,6 +237,32 @@ class CliTest(TempHome):
         self.assertIn("Office", by_type)
         self.assertNotIn("Other", by_type)
 
+    def test_exclude_sources_hides_default_sources_until_all_or_source_asks_for_them(self):
+        self.write_config(
+            NOTES_CONFIG.format(path=self.tmp.name)
+            + '\n[sources.sessions]\ntype = "codex"\n[search]\nexclude_sources = ["codex", "hermes"]\n'
+        )
+        self.add("a", "otter in notes", title="NoteHit", source="notes")
+        self.add("b", "otter in codex", title="CodexHit", source="sessions")
+        self.add("c", "otter in hermes", title="HermesHit", source="hermes")
+        default_out = self.run_kb("search", "otter")[1]
+        self.assertIn("Excluding: sessions, hermes (pass --all to include).", default_out)
+        self.assertIn("NoteHit", default_out)
+        self.assertNotIn("CodexHit", default_out)
+        self.assertNotIn("HermesHit", default_out)
+        no_rerank_out = self.run_kb("search", "otter", "--no-rerank")[1]
+        self.assertNotIn("CodexHit", no_rerank_out)
+        self.assertIn("NoteHit", no_rerank_out)
+        all_out = self.run_kb("search", "otter", "--all")[1]
+        self.assertNotIn("Excluding:", all_out)
+        self.assertIn("NoteHit", all_out)
+        self.assertIn("CodexHit", all_out)
+        self.assertIn("HermesHit", all_out)
+        explicit_out = self.run_kb("search", "otter", "--source", "codex")[1]
+        self.assertNotIn("Excluding:", explicit_out)
+        self.assertIn("CodexHit", explicit_out)
+        self.assertNotIn("NoteHit", explicit_out)
+
     def test_search_without_a_database_fails_cleanly(self):
         self.db.close()
         os.remove(self.path)

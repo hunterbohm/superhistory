@@ -94,7 +94,7 @@ roots = ["~/code"]
 
 | Command | What it does |
 | --- | --- |
-| `superhistory search "words"` | Searches everything. `--source`, `--after` and `--limit` narrow it. `--history` also shows decisions a newer one replaced. With `[search] rerank = true` in the config, your AI plug-in orders the hits of a search of two or more words, sending it the top hits' passages; `--no-rerank` skips that for one search. |
+| `superhistory search "words"` | Searches everything, minus any sources in `[search] exclude_sources` (`--all` includes them). `--source`, `--after` and `--limit` narrow it. `--history` also shows decisions a newer one replaced. With `[search] rerank = true` in the config, your AI plug-in orders the hits of a search of two or more words, sending it the top hits' passages; `--no-rerank` skips that for one search. |
 | `superhistory get ID` | Prints the stored text of a search hit, a page at a time. |
 | `superhistory ingest` | Reads every source now, then summarizes new long items. |
 | `superhistory stats` | Shows how many records each source has and which sources failed. |

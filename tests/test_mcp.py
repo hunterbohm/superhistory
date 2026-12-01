@@ -253,6 +253,7 @@ class ToolTest(StoreCase):
                  ("get", {"id": 1, "offset": -1}), ("get", {"id": 1, "extra": 1}), ("get", {}),
                  ("get", {"id": 10 ** 30}), ("search", {}), ("search", {"query": "  "}), ("search", {"query": 5}),
                  ("search", {"query": "x" * 2001}), ("search", {"query": "a", "limit": 100}),
+                 ("search", {"query": "a", "all": "yes"}), ("search", {"query": "a", "all": 1}),
                  ("search", {"query": "--help"})]
         replies = self.talk(*[tool(i, name, **args) for i, (name, args) in enumerate(cases)])
         for (name, args), reply in zip(cases, replies):
@@ -312,6 +313,25 @@ class ToolTest(StoreCase):
         db.close()
         reply, = self.talk(tool(1, "search", query="key"))
         self.assertNotIn("a1B2c3D4", reply["result"]["content"][0]["text"])
+
+    def test_search_honors_exclude_sources_and_all_includes_them(self):
+        db = store.connect(self.paths.db)
+        store.store_item(db, "codex", "c1", "2026-09-05T10:00:00Z", "Session",
+                         "pangolin debug note (pass --all to include)", {})
+        db.commit()
+        db.close()
+        self.config = config_mod.Config(search=config_mod.SearchSettings(exclude_sources=("codex",)))
+        default, included = self.talk(tool(1, "search", query="pangolin"), tool(2, "search", query="pangolin", all=True))
+        text = default["result"]["content"][0]["text"]
+        self.assertIn("Excluding: codex (pass all=true to include).", text)
+        self.assertNotIn("pass --all", text)
+        self.assertIn("Pangolin plan", text)
+        self.assertNotIn("Session", text)
+        all_text = included["result"]["content"][0]["text"]
+        self.assertNotIn("Excluding:", all_text)
+        self.assertIn("Pangolin plan", all_text)
+        self.assertIn("Session", all_text)
+        self.assertIn("(pass --all to include)", all_text, "record body text is never rewritten")
 
 
 class ReadOnlyTest(StoreCase):

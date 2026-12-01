@@ -209,6 +209,31 @@ class RerankTest(unittest.TestCase):
         rerank.rerank(self.db, WIKI, QUERY, sources=("chat",), model=model)
         self.assertNotIn("Living Wiki", model.prompts[0].user)
 
+    def test_exclude_sources_filters_pass_one_pass_two_and_wiki_unless_overridden(self):
+        wiki_id = self.add("wiki", "pricing.md", "# Pricing\nwalrus price", title="Pricing")
+        mail_id = self.add("mail", "m1", "walrus price invoice", title="Invoice")
+        retry_mail = self.add("mail", "m2", "tusk subscription invoice", title="Tusk")
+        retry_chat = self.add("chat", "c99", "tusk subscription chatter", title="Chatter")
+        cfg = config.Config(ai=ON.ai, search=config.SearchSettings(
+            rerank=True, wiki_source="wiki", exclude_sources=("chat", "wiki")))
+
+        def reply(prompt):
+            if prompt.system == rerank.PASS1_SYS:
+                return answer([1], confident=False, retry_query="tusk subscription")
+            return answer([2, 1])
+
+        model = FakeModel(reply)
+        hits = rerank.rerank(self.db, cfg, QUERY, model=model)
+        self.assertEqual(ids(hits), [retry_mail, mail_id])
+        self.assertNotIn("chat", model.prompts[0].user)
+        self.assertNotIn("Living Wiki", model.prompts[0].user)
+        self.assertNotIn("Chatter", model.prompts[1].user)
+        self.assertNotIn(retry_chat, ids(hits))
+        self.assertNotIn(wiki_id, ids(hits))
+        # Explicit sources or exclude_sources=() override the config default.
+        self.assertIn(wiki_id, ids(rerank.rerank(self.db, cfg, QUERY, sources=("wiki",), model=FakeModel(answer([1])))))
+        self.assertIn(wiki_id, ids(rerank.rerank(self.db, cfg, QUERY, exclude_sources=(), model=FakeModel(answer([1])))))
+
     def test_keep_applies_to_every_hit(self):
         page = self.add("wiki", "pricing.md", "# Pricing\nwalrus price", title="Pricing")
         keep = lambda h: h["source"] != "wiki"  # noqa: E731
@@ -241,6 +266,20 @@ class SettingsTest(unittest.TestCase):
     def test_a_wiki_source_turned_off_still_counts(self):
         c = config.parse('[search]\nwiki_source = "wiki"\n[sources.wiki]\ntype = "notes"\npath = "/w"\nenabled = false\n')
         self.assertEqual(c.search.wiki_source, "wiki")
+
+    def test_exclude_sources_parses_validates_and_expands_types(self):
+        c = config.parse('[search]\nexclude_sources = ["notes", "codex", "work", "orphan"]\n'
+                         '[sources.work]\ntype = "notes"\npath = "/w"\n'
+                         '[sources.personal]\ntype = "notes"\npath = "/p"\n'
+                         '[sources.codex]\n')
+        self.assertEqual(c.search.exclude_sources, ("notes", "codex", "work", "orphan"))
+        self.assertEqual(c.excluded_sources(), ("work", "personal", "codex", "orphan"))
+        with self.assertRaises(config.ConfigError) as caught:
+            config.parse('[search]\nexclude_sources = "codex"\n')
+        self.assertIn("search.exclude_sources: expected a list of texts", caught.exception.problems)
+        with self.assertRaises(config.ConfigError) as caught:
+            config.parse('[search]\nexclude_sources = ["Not Valid"]\n')
+        self.assertIn("search.exclude_sources:", caught.exception.problems[0])
 
 
 class CommandTest(unittest.TestCase):

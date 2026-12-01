@@ -52,21 +52,23 @@ RECORD_CHARS = 400
 DOC_REF = re.compile(r"^\s*(?:doc:|#)?\s*(\d+)\s*$")
 
 
-def rerank(db, config, query, *, after=None, sources=(), limit=10, history=False, keep=None, model=None):
+def rerank(db, config, query, *, after=None, sources=(), limit=10, history=False, keep=None, model=None,
+           exclude_sources=None):
     """search.search()'s hits for the query, ordered by the model when config.search.rerank is on, a model is set up
     (or given), the limit is above 1 and the query has more than one word. Otherwise, and whenever a model call
-    fails, the keyword order."""
+    fails, the keyword order. When exclude_sources is omitted and sources is empty, config.excluded_sources() applies."""
     settings = config.search
+    excluded = (() if sources else config.excluded_sources()) if exclude_sources is None else tuple(exclude_sources)
 
     def keyword(q, n, names=sources):
-        return search.search(db, q, after, names, n, history=history, keep=keep)
+        return search.search(db, q, after, names, n, history=history, keep=keep, exclude_sources=excluded)
 
     if not settings.rerank or (not config.ai and model is None) or limit <= 1 or len(query.split()) <= 1:
         return keyword(query, limit)
     kw_hits = keyword(query, max(limit, settings.rerank_pool))
     wiki = settings.wiki_source
     pool, index = kw_hits, []
-    if wiki and (not sources or wiki in sources):
+    if wiki and (not sources or wiki in sources) and wiki not in excluded:
         index = _index(db, wiki, after, keep)
         pool = _merged(kw_hits[:limit], keyword(query, WIKI_HITS, (wiki,)), kw_hits[limit:], by_item=True)
     if not pool and not index:
