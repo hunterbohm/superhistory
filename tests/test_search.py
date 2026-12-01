@@ -480,9 +480,11 @@ class SearchTest(TempDB):
         self.assertEqual(self.titles("otter", exclude_sources=("claude_code", "vault")), ["mail"])
         self.assertEqual(self.titles("otter", sources=("gmail", "vault"), exclude_sources=("vault",)), ["mail"])
         # Excluding a notes source omits it from the notes lane too, so the TOP_ROWS fast path stays fast.
-        for i in range(15):
-            self.add(f"m{i}", f"otter report {i} " + "otter " * (i % 5), title=f"m{i}", source="gmail")
-            self.add(f"l{i}", f"otter long {i} " + "otter notes " * (300 + 20 * i), title=f"l{i}", source="gmail")
+        for i in range(20):
+            self.add(f"m{i}", f"otter report {i} " + "otter " * i, title=f"m{i}", source="gmail")
+            self.add(f"l{i}", f"otter long {i}. " + "otter notes " * (300 + 40 * i), title=f"l{i}", source="gmail")
+        total = self.db.execute('SELECT count(*) FROM docs_fts WHERE docs_fts MATCH \'"otter"\'').fetchone()[0]
+        self.assertGreater(total, 60, "more matching rows than TOP_ROWS so the cut is real")
         with mock.patch.object(search, "CANDIDATES", 3), mock.patch.object(search, "NOTE_CANDIDATES", 3), \
                 mock.patch.object(search, "TOP_ROWS", 60), \
                 mock.patch.object(search, "_grouped", wraps=search._grouped) as grouped:
