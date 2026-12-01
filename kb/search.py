@@ -25,7 +25,7 @@ COVERAGE_FLOOR = 0.4
 # A record ranks up to twice its score when new, the bonus shrinking by e every DECAY_DAYS. A chat, mail, issue or
 # agent session goes out of date faster than a note, which whoever keeps it edits.
 DECAY_DAYS = 180.0
-EPHEMERAL = ("claude_code", "codex", "hermes", "gmail", "imessage", "github")  # source types, or names
+EPHEMERAL = ("claude_code", "codex", "hermes", "antigravity", "gmail", "imessage", "github")  # source types, or names
 EPHEMERAL_DECAY_DAYS = 60.0
 # A kept note is the record its owner keeps current, such as a contact card or a repo's CONTEXT.md, so one edited in
 # the last NOTE_LIVE_DAYS outranks talk about the same thing. One left alone longer ranks as any record does: lifted

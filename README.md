@@ -149,6 +149,7 @@ this one. The layout is at the top of `kb/backup.py`, and with the passphrase th
 | `claude_code` | Claude Code sessions in `~/.claude/projects` | the session's working folder, as `~/code/client` |
 | `codex` | Codex sessions in `~/.codex/sessions` and `~/.codex/archived_sessions` | the session's working folder |
 | `hermes` | Hermes conversations in `~/.hermes`, every profile | `<profile>/<platform>` |
+| `antigravity` | Antigravity (Gemini) sessions in `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and T3 Code Antigravity dirs | the session's working folder |
 | `gmail` | Gmail over IMAP, with an app password or your own Google OAuth client | the sender's address |
 | `imessage` | Messages on a Mac (`~/Library/Messages/chat.db`), with names from Contacts | a handle or a contact name |
 | `notes` | A folder of Markdown or text files, such as an Obsidian vault | the note's path in the folder |

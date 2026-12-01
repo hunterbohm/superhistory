@@ -76,7 +76,7 @@ PASSAGE_CHARS = 500
 TEXT_CHARS = 500
 WORKERS = 4
 MAX_TOKENS = 12000
-SESSION_TYPES = ("claude_code", "codex", "hermes", "opencode", "copilot")
+SESSION_TYPES = ("claude_code", "codex", "hermes", "antigravity", "opencode", "copilot")
 EMAIL_HEAD = re.compile(r"From: ([^\n]*)\n(?:(?:To|Cc): [^\n]*\n)*Date: \d{4}-\d\d-\d\dT[^\n]*\n\n")
 # The sources whose speaker labels the owner's side writes: their own notes. Every other source, such as GitHub, git,
 # X, YouTube, a plug-in or one added later, gives no passage by label, so a stranger's "Hunter: ..." never counts.
