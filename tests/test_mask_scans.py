@@ -643,9 +643,19 @@ class MemoryTest(unittest.TestCase):
                 most, limit = self.counted(text)
                 self.assertLessEqual(most, limit)
 
-    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most(self):
+    # The sessions one to a test, so CI can run them at once.
+    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_1(self):
+        self.check_sessions(self.SLOWEST[0::3])
+
+    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_2(self):
+        self.check_sessions(self.SLOWEST[1::3])
+
+    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_3(self):
+        self.check_sessions(self.SLOWEST[2::3])
+
+    def check_sessions(self, sessions):
         for where, text in agent_logs(self.SIZE):
-            if where in self.SLOWEST:
+            if where in sessions:
                 with self.subTest(where):
                     self.assertLess(self.excess(text), self.BOUND)
 

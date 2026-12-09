@@ -156,9 +156,19 @@ class TypedSecretTest(unittest.TestCase):
                 self.assertIn("Password textbox", text)
                 self.assertIn("[masked]", text)
 
-    def test_every_shape_masks_a_secret_label_and_keeps_an_ordinary_one(self):
+    # The 150 seeds in three slices, so CI can run them at once.
+    def test_every_shape_masks_a_secret_label_and_keeps_an_ordinary_one_slice_1(self):
+        self.check_seeds(range(0, 150, 3))
+
+    def test_every_shape_masks_a_secret_label_and_keeps_an_ordinary_one_slice_2(self):
+        self.check_seeds(range(1, 150, 3))
+
+    def test_every_shape_masks_a_secret_label_and_keeps_an_ordinary_one_slice_3(self):
+        self.check_seeds(range(2, 150, 3))
+
+    def check_seeds(self, seeds):
         alnum = string.ascii_letters + string.digits
-        for seed in range(150):
+        for seed in seeds:
             r = random.Random(f"typed:{seed}")
             secret = "".join(r.choice(alnum) for _ in range(r.randint(6, 16))) + r.choice("!#%*")
             ordinary = r.choice(ORDINARY_LABELS)
@@ -700,15 +710,35 @@ class HeaderFieldTest(unittest.TestCase):
                                                                                     "request": value}))
                     self.assertNotIn(HEADER_SECRET, text)
 
-    def test_only_a_header_name_changes_how_a_value_is_masked(self):
+    # The names in four slices, each holding every spelling of a name, so CI can run them at once. Each slice's
+    # changed names are the expected ones among its own, and every expected name is in some slice, so together they
+    # check what one pass over every name did.
+    CHANGED = {"cookie", "set-cookie", "authorization", "proxy-authorization"}
+
+    def test_only_a_header_name_changes_how_a_value_is_masked_slice_1(self):
+        self.check_names(0)
+
+    def test_only_a_header_name_changes_how_a_value_is_masked_slice_2(self):
+        self.check_names(1)
+
+    def test_only_a_header_name_changes_how_a_value_is_masked_slice_3(self):
+        self.check_names(2)
+
+    def test_only_a_header_name_changes_how_a_value_is_masked_slice_4(self):
+        self.check_names(3)
+
+    def check_names(self, k):
         from unittest import mock
         import kb.mask as mask_module
         values = (f"session={HEADER_SECRET}", f"{HEADER_SECRET}9q", f"Bearer {HEADER_SECRET}xYz", "text/html; charset=utf-8",
                   "en-US,en;q=0.9", "gzip, deflate", "no-cache", "1024", "keep-alive", "the launch plan for Dana")
         names = field_names()
         self.assertGreater(len(names), 10000)
+        lowered = sorted({name.lower() for name in names})
+        self.assertLessEqual(self.CHANGED, set(lowered))
+        mine = set(lowered[k::4])
         changed = set()
-        for name in names:
+        for name in [name for name in names if name.lower() in mine]:
             for value in values:
                 now = mask_all({name: value})
                 with mock.patch.object(mask_module, "_HEADER_NAMES", frozenset()):
@@ -716,7 +746,7 @@ class HeaderFieldTest(unittest.TestCase):
                 if now != before:
                     changed.add(name.lower())
         self.assertEqual(changed - HEADER_NAMES, set())
-        self.assertEqual(changed, {"cookie", "set-cookie", "authorization", "proxy-authorization"})
+        self.assertEqual(changed, self.CHANGED & mine)
 
 
 class NameValueTextTest(unittest.TestCase):

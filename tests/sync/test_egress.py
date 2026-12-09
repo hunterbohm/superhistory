@@ -199,16 +199,43 @@ class EgressTest(unittest.TestCase):
         finally:
             client.close()
 
-    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal(self):
-        """The fixed seeds and one fresh seed, each named in any failure, so it can be run again."""
-        chosen = os.environ.get("EGRESS_SEED")
-        for seed in [int(chosen)] if chosen else [*SEEDS, secrets.randbelow(1 << 32)]:
+    # The fixed seeds and one fresh seed, each named in any failure, so it can be run again. One test for each seed, so
+    # CI can run them at once; EGRESS_SEED=<seed> runs that seed alone, in the fresh seed's test.
+    def check_seed(self, seed):
+        if os.environ.get("EGRESS_SEED"):
+            self.skipTest("EGRESS_SEED picks the one seed, which the fresh seed's test runs")
+        self.check_seeds([seed])
+
+    def check_seeds(self, seeds):
+        for seed in seeds:
             with self.subTest(seed=seed):
                 self.fresh(seed)
                 try:
                     self.run_seed(seed)
                 finally:
                     shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_seed_183(self):
+        self.check_seed(SEEDS[0])
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_seed_0(self):
+        self.check_seed(SEEDS[1])
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_seed_1(self):
+        self.check_seed(SEEDS[2])
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_seed_2(self):
+        self.check_seed(SEEDS[3])
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_seed_3(self):
+        self.check_seed(SEEDS[4])
+
+    def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_fresh_seed(self):
+        chosen = os.environ.get("EGRESS_SEED")
+        self.check_seeds([int(chosen) if chosen else secrets.randbelow(1 << 32)])
+
+    def test_each_fixed_seed_has_a_test_of_its_own(self):
+        self.assertEqual(SEEDS, (183, 0, 1, 2, 3))
 
     def run_seed(self, seed):
         again = f"seed {seed}: run it again with EGRESS_SEED={seed}"
@@ -452,10 +479,25 @@ class HideBarTest(unittest.TestCase):
     character leaves exactly as the first hide left it. kb's mask hides a text as it leaves too, `visible` giving its
     characters' places."""
 
-    def test_hide_meets_the_bar_on_every_corpus_text(self):
+    # The corpus in four slices, every fourth text from a different start, so CI can run them at once.
+    SLICES = 4
+
+    def test_hide_meets_the_bar_on_every_corpus_text_slice_1(self):
+        self.check_slice(0)
+
+    def test_hide_meets_the_bar_on_every_corpus_text_slice_2(self):
+        self.check_slice(1)
+
+    def test_hide_meets_the_bar_on_every_corpus_text_slice_3(self):
+        self.check_slice(2)
+
+    def test_hide_meets_the_bar_on_every_corpus_text_slice_4(self):
+        self.check_slice(3)
+
+    def check_slice(self, k):
         texts = list(corpus())
         self.assertGreater(len(texts), 2500)
-        for text in texts:
+        for text in texts[k::self.SLICES]:
             with self.subTest(text=text):
                 out, origin = egress.hide_with_origin(text)
                 self.assertEqual(out, egress.hide(text))
@@ -538,7 +580,19 @@ class NamedValueTest(unittest.TestCase):
         once = egress.clean(value)
         self.assertNotIn("Pw7x", json.dumps(once))
         self.assertEqual(egress.clean(once), once)
-        for text in itertools.islice(corpus(), 0, None, 9):
+
+    # Every ninth corpus text, in three slices, so CI can run them at once.
+    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_1(self):
+        self.check_cleaning_twice(0)
+
+    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_2(self):
+        self.check_cleaning_twice(1)
+
+    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_3(self):
+        self.check_cleaning_twice(2)
+
+    def check_cleaning_twice(self, k):
+        for text in list(itertools.islice(corpus(), 0, None, 9))[k::3]:
             for value in ({text: text}, {"headers": [[text, text]]}, {"name": text, "value": text},
                           {"Key": text, "Value": text}):
                 with self.subTest(value=value):
@@ -608,14 +662,24 @@ class OneCharacterTest(unittest.TestCase):
     ALWAYS = ("\x00\x0b\x0c\x1b\x1c\x85\xad\u034f\u200b\u200c\u200d\u2028\u2029\u2060\u3164\ufeff"
               + "".join(chr(cp) for cp in [*range(0xFE00, 0xFE10), *range(0xE0020, 0xE0080), *range(0xE0100, 0xE01F0)]))
 
-    def test_one_invisible_inside_or_beside_a_secret_never_leaves_it_whole(self):
+    # The secrets in three slices, so CI can run them at once.
+    def test_one_invisible_inside_or_beside_a_secret_never_leaves_it_whole_slice_1(self):
+        self.check_secrets(self.SECRETS[0::3])
+
+    def test_one_invisible_inside_or_beside_a_secret_never_leaves_it_whole_slice_2(self):
+        self.check_secrets(self.SECRETS[1::3])
+
+    def test_one_invisible_inside_or_beside_a_secret_never_leaves_it_whole_slice_3(self):
+        self.check_secrets(self.SECRETS[2::3])
+
+    def check_secrets(self, secrets_):
         # The characters are the ones this Python's Unicode tables assign, so how many there are moves with its version.
         known = [chr(cp) for cp in range(0x110000) if unicodedata.category(chr(cp)) != "Cn"]
         chars = {ch for ch in known
                  if kbmask.INVISIBLE.fullmatch(ch) or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")}
         self.assertEqual([f"U+{ord(ch):04X}" for ch in self.ALWAYS if ch not in chars], [])
         chars = sorted((chars | {"\ue000", "\U000f0000", "\u0378", "\U000e0002", "\ud800"}) - set("\n\t\r"))
-        for secret in self.SECRETS:
+        for secret in secrets_:
             head = next((h for h in self.HEADS if secret.startswith(h)), "")
             letters = "".join(ch for ch in secret[len(head):] if ch.isalnum())
             pieces = {letters[i:i + 8] for i in range(len(letters) - 7)}

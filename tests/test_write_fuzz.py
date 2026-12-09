@@ -337,22 +337,39 @@ def run_sequence(seq, root, ops=None):
     return done, problems
 
 
-def run(root, sequences=SEQUENCES, ops=None):
-    """Every sequence's failure, as (sequence, operations, problems), each sequence's store made in root."""
+def run(root, sequences=SEQUENCES, ops=None, part=(0, 1)):
+    """Every sequence's failure, as (sequence, operations, problems), each sequence's store made in root. With part
+    (k, n), only the sequences whose number leaves k when divided by n."""
+    k, n = part
     with mock.patch.object(store, "chunk", functools.partial(store.chunk, size=CHUNK)):
         picked = [int(ONLY)] if ONLY else range(sequences)
-        return [(seq, *found) for seq in picked for found in [run_sequence(seq, root, ops)] if found[1]]
+        return [(seq, *found) for seq in picked if seq % n == k for found in [run_sequence(seq, root, ops)] if found[1]]
 
 
 class WriteSequenceFuzz(unittest.TestCase):
-    def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark(self):
+    # The sequences in four parts, every fourth one from a different start, so CI can run them at once.
+    PARTS = 4
+
+    def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark_part_1(self):
+        self.check_part(0)
+
+    def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark_part_2(self):
+        self.check_part(1)
+
+    def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark_part_3(self):
+        self.check_part(2)
+
+    def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark_part_4(self):
+        self.check_part(3)
+
+    def check_part(self, k):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        failures = run(root)
+        failures = run(root, part=(k, self.PARTS))
         if failures:
             seq, done, problems = failures[0]
-            self.fail(f"{len(failures)} of {SEQUENCES} sequences fail; the first, SUPERHISTORY_FUZZ_ONLY={seq} "
-                      f"SUPERHISTORY_FUZZ_SEED={SEED}: {' -> '.join(done)}: {problems[:3]}")
+            self.fail(f"{len(failures)} of part {k + 1} of {self.PARTS} of {SEQUENCES} sequences fail; the first, "
+                      f"SUPERHISTORY_FUZZ_ONLY={seq} SUPERHISTORY_FUZZ_SEED={SEED}: {' -> '.join(done)}: {problems[:3]}")
 
 
 if __name__ == "__main__":
