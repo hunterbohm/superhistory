@@ -247,17 +247,18 @@ def cmd_ingest(paths, config, args):
         if not held:
             log.info("another ingest is running; exiting")
             return 0
-        db = store.connect(paths.db)
-        config = _own(paths, config)
-        failures = ingest.run(db, config, log, args.only or (), not args.no_summaries,
-                              memo=paths.cache_dir / "mask-memo.sqlite")
-        failures += ingest.after(paths, config, db, log)
+        with contextlib.closing(store.connect(paths.db)) as db:
+            config = _own(paths, config)
+            failures = ingest.run(db, config, log, args.only or (), not args.no_summaries,
+                                  memo=paths.cache_dir / "mask-memo.sqlite")
+            failures += ingest.after(paths, config, db, log)
         return 1 if failures else 0
 
 
 def cmd_summarize(paths, config, args):
     if args.estimate:
-        totals = summarize.estimate(open_db(paths), _own(paths, config), args.source)
+        with contextlib.closing(open_db(paths)) as db:
+            totals = summarize.estimate(db, _own(paths, config), args.source)
         print(f"{'source':<20}{'items':>8}{'characters':>14}")
         for src, (n, chars) in sorted(totals.items()):
             print(f"{src:<20}{n:>8,}{chars:>14,}")
@@ -268,8 +269,8 @@ def cmd_summarize(paths, config, args):
     with store.exclusive(paths.lock) as held:
         if not held:
             raise Fail("an ingest or summarize run holds the lock; try again later")
-        with memo(paths.cache_dir / "mask-memo.sqlite"):
-            summarize.run(store.connect(paths.db), _own(paths, config), model, log, args.limit, args.source)
+        with memo(paths.cache_dir / "mask-memo.sqlite"), contextlib.closing(store.connect(paths.db)) as db:
+            summarize.run(db, _own(paths, config), model, log, args.limit, args.source)
     return 0
 
 
