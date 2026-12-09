@@ -249,7 +249,7 @@ def rows(item, span, segments, atoms):
     meta = {k: item.meta[k] for k in store.POINTER_KEYS if k in item.meta}
     meta["of_hash"] = item.of_hash
     meta.update(span)
-    meta["at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta["at"] = store.now_iso()
     out = [{"kind": "segment", "ts": item.ts, "title": mask(title)[:200],
             "content": mask(f"{mask(question)[:400]}\n{mask(summary)[:1500]}"), "metadata": meta}
            for title, question, summary in segments]

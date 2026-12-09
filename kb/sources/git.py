@@ -17,11 +17,10 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import NamedTuple, Tuple
 
 from kb.mask import mask
-from kb.sources import Item, Progress, SourceType, home_key
+from kb.sources import Item, Progress, SourceType, home_key, iso
 
 # A commit made on another computer reaches a clone here when it next fetches, with its older committer date.
 OVERLAP = 14 * 86400
@@ -66,10 +65,6 @@ def run_git(args, cwd):
         raise RuntimeError(mask(f"git {' '.join(args[:2])} in {cwd} exited {proc.returncode}: ")
                            + mask(proc.stderr.strip())[-300:])
     return proc.stdout
-
-
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _identity(options):
@@ -124,7 +119,7 @@ def _repos(options, excluded):
 
 def _own_shas(repo, after, identity):
     # Fields end with NUL, which no name, address or message can hold; any other separator can be inside one.
-    out = run_git(["log", "--branches", "--remotes", "--tags", "--no-merges", f"--since={_iso(after)}",
+    out = run_git(["log", "--branches", "--remotes", "--tags", "--no-merges", f"--since={iso(after)}",
                    "--format=%H%x00%an%x00%ae%x00"], repo.path)
     fields = out.split("\x00")
     return [sha.strip("\n") for sha, name, email in zip(fields[0::3], fields[1::3], fields[2::3])
@@ -152,7 +147,7 @@ def _item(commit, mark):
     meta = {"path": repo.path, "repo": repo.id, "sha": commit.sha}
     if repo.github:
         meta["url"] = f"https://github.com/{repo.id}/commit/{commit.sha}"
-    return Item(f"{repo.id}@{commit.sha}", _iso(commit.epoch), f"{repo.id}: {subject}",
+    return Item(f"{repo.id}@{commit.sha}", iso(commit.epoch), f"{repo.id}: {subject}",
                 commit.message + ("\n\nFiles changed:\n" + "\n".join(files) if files else ""), meta, mark)
 
 

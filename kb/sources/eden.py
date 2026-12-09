@@ -30,7 +30,7 @@ from typing import Literal
 from kb import COMMAND
 from kb.config import Secret
 from kb.mask import clip, mask
-from kb.sources import Item, Progress, SourceType
+from kb.sources import Item, Progress, SourceType, iso
 
 API = "https://mcp.eden.so/v1/tools/"
 PAGE = 50
@@ -75,10 +75,6 @@ def call(key, tool, body):
         status, message = answer.get("status") or "", answer.get("message") or answer.get("error") or ""
         raise RuntimeError(mask(f"Eden {tool} refused: {status} {message}".strip())[:400])
     return answer
-
-
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _date(epoch):
@@ -150,7 +146,7 @@ def _render(options, post, full, head):
     if full and full.get("transcript"):
         blocks.append("Transcript:\n" + clip(_text(full["transcript"]), TRANSCRIPT_CHARS))
     first = " ".join(body.split())[:80]
-    return Item(f"{post.get('platform')}/{_native_id(post)}", _iso(post["publishedAt"] / 1000),
+    return Item(f"{post.get('platform')}/{_native_id(post)}", iso(post["publishedAt"] / 1000),
                 f"@{user} on {network}: {title or first or '(no text)'}", "\n\n".join(blocks),
                 {"url": post.get("contentUrl") or "", "network": network, "kind": kind}, None)
 

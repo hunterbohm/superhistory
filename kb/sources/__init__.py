@@ -17,6 +17,7 @@ import importlib
 import os
 import pkgutil
 import re
+from datetime import datetime, timezone
 from typing import Any, Callable, FrozenSet, Iterable, Iterator, NamedTuple, Optional, Tuple, Union
 
 Mark = Union[int, float, str]
@@ -78,6 +79,16 @@ class SourceType(NamedTuple):
     # For a source that reads files on the computer that reads it, as agent sessions are: masking keeps its results in
     # a file on that computer too (kb.mask.memo), so a session read again is masked again only where it grew.
     reads_files: bool = False
+
+
+def iso(seconds):
+    """A UTC time to the second, as items store it, from epoch seconds."""
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def epoch(text):
+    """Epoch seconds from an ISO 8601 time ending in Z or an offset."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
 def type_names():

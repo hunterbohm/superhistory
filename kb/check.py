@@ -15,7 +15,6 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from datetime import datetime, timezone
 from typing import NamedTuple, Optional
 
 from kb import COMMAND, ai, search, store
@@ -303,7 +302,7 @@ class Seen:
 
 def write_log(path, entry):
     """One JSON line per call. It never holds the message text."""
-    line = json.dumps({"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **mask_all(entry)})
+    line = json.dumps({"ts": store.now_iso(), **mask_all(entry)})
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
