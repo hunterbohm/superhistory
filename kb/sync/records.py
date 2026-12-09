@@ -409,15 +409,15 @@ _READ = {"item": lambda db, s, i, m: read_item(db, s, i), "summary": lambda db, 
          "supersede": read_mark}
 
 
-def changes(db, own, sent_table=state.sent):
-    """Every own item, summary and mark that differs from what `sent_table` (sync_sent by default) says went out, as
-    (key, record or None, digest or None).
+def changes(db, own):
+    """Every own item, summary and mark that differs from what sync_sent says went out, as (key, record or None,
+    digest or None).
 
     Read in one transaction. Records carry v=0 until the caller gives them versions.
     """
     db.execute("BEGIN")
     try:
-        sent = {k: d for k, d in sent_table(db).items() if (k[3] if k[0] == "supersede" else ids.owner(k[2])) == own}
+        sent = {k: d for k, d in state.sent(db).items() if (k[3] if k[0] == "supersede" else ids.owner(k[2])) == own}
         now = _own_digests(db, own)
         out = []
         for key, digest in now.items():

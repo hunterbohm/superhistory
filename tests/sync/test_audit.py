@@ -24,11 +24,13 @@ def open_store(tmp):
     return db
 
 
-def leaves(db, own, sent=state.sent):
+def leaves(db, own, sent=None):
     """The wire form of every record that would leave this computer's store, as a pack carries it: each change since
-    `sent` through the one chokepoint, and none that the chokepoint holds back."""
+    `sent` (sync_sent unless given) through the one chokepoint, and none that the chokepoint holds back."""
     out = []
-    for _, rec, _ in records.changes(db, own, sent_table=sent):
+    with mock.patch.object(state, "sent", sent or state.sent):
+        changed = records.changes(db, own)
+    for _, rec, _ in changed:
         sent = records.outgoing_record(rec, db) if rec else None
         if sent:
             out.append(records.to_wire(sent))
