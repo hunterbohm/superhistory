@@ -116,7 +116,7 @@ def cmd_compact(client, args):
     if report.busy:
         print("Another sync is running on this store. Try again when it finishes.", file=sys.stderr)
         return 1
-    if report.compacted or (not report.stalled and client.compact(force=True)):
+    if report.compacted or (not report.stalled and client.compact()):
         print("Compacted.")
         return 0
     print(f"Not compacted: this computer still has changes to send or packs to take in. Run `{COMMAND} sync`, then try again.")

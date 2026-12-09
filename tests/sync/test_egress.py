@@ -254,7 +254,7 @@ class EgressTest(unittest.TestCase):
             self.assertEqual(self.cli("sync")[0], 0)
             client = SyncClient.load(Paths.under(self.home))
             try:
-                self.assertTrue(client.compact(force=True), "a snapshot went up")
+                self.assertTrue(client.compact(), "a snapshot went up")
             finally:
                 client.close()
 

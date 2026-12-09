@@ -140,7 +140,7 @@ class RecordedChoiceTest(unittest.TestCase):
             comp.sync()
         b.item("notes", "b1", "computer 2's second text")
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))  # a snapshot past computer 3 that holds the second text
+        self.assertTrue(a.client.compact())  # a snapshot past computer 3 that holds the second text
         self.assertGreater(self.world.fake.group(EMAIL).snapshot[1], state.get(c.db, "cursor", 0))
         patches, finish = self.another_sync_after_a_revocation(c, b.client.device_id, after="_find_announcement")
         with contextlib.ExitStack() as stack:
@@ -161,7 +161,7 @@ class RecordedChoiceTest(unittest.TestCase):
             comp.sync()
         a.item("notes", "a0", "a note the snapshot holds")
         self.assertIsNone(a.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         newer = a.item("notes", "a1", "a note written after the snapshot")
         with mock.patch.object(a.client, "_compaction_due", return_value=False):
             self.assertIsNone(a.sync().stalled)  # a pack past the snapshot
@@ -221,7 +221,7 @@ class RecordedChoiceTest(unittest.TestCase):
         self.assertFalse(c.has("notes", item))
         self.assertTrue(c.has("notes", newer))
         self.assertEqual(state.count_parked(c.db), 0, "no record waits for an item a removal deleted, which never arrives")
-        self.assertTrue(c.client.compact(force=True), "so nothing stops this computer from compacting")
+        self.assertTrue(c.client.compact(), "so nothing stops this computer from compacting")
 
     def test_a_removal_trusted_while_reading_a_snapshot_never_brings_back_what_it_cleared(self):
         (a, b, c), _ = self.world.group("computer 1", "computer 2", "computer 3")

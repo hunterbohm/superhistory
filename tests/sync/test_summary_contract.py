@@ -62,7 +62,7 @@ class SummaryContractTest(unittest.TestCase):
         world.forge(a, [summary(plain, BAD["of_hash a list"])])
         world.tick()
         report = b.sync()
-        self.assertFalse(b.client.compact(force=True), "compaction waits for the stopped pull, and nothing it reads fails")
+        self.assertFalse(b.client.compact(), "compaction waits for the stopped pull, and nothing it reads fails")
         self.assertRegex(report.stalled or "", "bad record")
         self.assertEqual(b.db.execute("SELECT count(*) FROM docs WHERE kind IN ('segment', 'atom')").fetchone(), (0,))
 
@@ -116,7 +116,7 @@ class SummaryContractTest(unittest.TestCase):
             {**row, "metadata": {}}, {**row, "metadata": {"of_hash": "h"}}]})])
         world.tick()
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(b.client.compact(force=True))
+        self.assertTrue(b.client.compact())
 
     def test_each_wrong_type_is_refused_and_kb_s_own_rows_pass(self):
         for name, meta in BAD.items():
