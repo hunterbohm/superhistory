@@ -77,6 +77,11 @@ class AntigravityCase(unittest.TestCase):
 
 
 class ReadingTest(AntigravityCase):
+    def test_summaries_are_read_from_a_folder_whose_name_holds_uri_characters(self):
+        app_dir = os.path.join(self.tmp.name, "app #1 ?x %41")
+        make_summaries_db(app_dir, [("c1", "Odd Folder Title", "[]", "", 0)])
+        self.assertEqual(antigravity._load_summaries(app_dir)["c1"]["title"], "Odd Folder Title")
+
     def test_conversation_extracts_clean_turns_tools_and_summary_metadata(self):
         cid = "aaaaaaaa-0000-4000-8000-000000000001"
         make_summaries_db(self.root, [
