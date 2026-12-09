@@ -229,7 +229,7 @@ class GmailTest(SeparatorCase):
         self.assertNotIn("alert", self.render("<div>Hi<script>alert(1)</script></div>", "html"))
 
 
-class GitTest(SeparatorCase):
+class GitCase(SeparatorCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -242,6 +242,8 @@ class GitTest(SeparatorCase):
     def git(self, cwd, *args, env=None):
         subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env={**os.environ, **(env or {})})
 
+
+class GitTest(GitCase):
     def test_names_messages_and_file_names(self):
         for n, (name, sep) in enumerate(TEXT_SEPARATORS.items()):
             with self.subTest(separator=name):
@@ -264,7 +266,7 @@ class GitTest(SeparatorCase):
                 self.assertIn(f"notes{sep}draft.md", item.content)
 
 
-class GitMessageTest(GitTest):
+class GitMessageTest(GitCase):
     def test_every_separator_inside_a_commit_body(self):
         body = "Update setting\n\n" + "".join(f"Decision{sep}approved {name}\n" for name, sep in SEPARATORS.items())
         repo = os.path.join(self.home, "code", "msgs")

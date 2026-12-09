@@ -62,7 +62,6 @@ class SplitTest(unittest.TestCase):
         timed = {f"{type(t).__module__}.{type(t).__qualname__}" for t in self.tests if run.timed(t)}
         for name in ("tests.sync.test_egress.HideTimeTest",  # reads the CPU clock in the test
                      "tests.test_mask_speed.CostTest",  # a module function that reads the clock
-                     "tests.test_search.MarkMoveFailureTest",  # inherits a timed test
                      "tests.test_mask_long.Speed"):  # a cap scaled by this machine's speed
             self.assertIn(name, timed)
         for name in ("tests.sync.test_egress.HideBarTest", "tests.test_write_fuzz.WriteSequenceFuzz",
