@@ -373,10 +373,10 @@ class SyncClient:
         return {d: dev["revoked_clear"] for d, dev in listed.items()
                 if dev["revoked_on"] and d != self.device_id}
 
-    def _removed(self, listed=None):
+    def _removed(self):
         """Install ids of the removed computers, as `_removals` says, by what happens to what they wrote. Keyed off the
         app's device list, so a computer the served roster never listed is still covered."""
-        listed = self._listed() if listed is None else listed
+        listed = self._listed()
         removals = self._removals(listed)
         return Removed(frozenset(listed[d]["prefix"] for d, clear in removals.items() if clear),
                        frozenset(listed[d]["prefix"] for d, clear in removals.items() if clear is None))
@@ -404,8 +404,7 @@ class SyncClient:
         return pack.seal_tagged(ring.recovery["tag"], ring.recovery["recipient"], body, _recovery_aad(ring.newest, ro.version))
 
     def _member(self):
-        if self.roster is None:
-            raise SyncError(f"This computer is not in a sync group. Run `{COMMAND} sync init`, `{COMMAND} sync join` or `{COMMAND} sync recover`.")
+        self._member_or_recovering()
         me = self.roster.entry(self.device_id)
         if me is None or me["removed"] is not None:
             raise SyncError("This computer was removed from the sync group.")
@@ -1371,7 +1370,7 @@ class SyncClient:
             raise SyncError(f"Revoked {label}, but sync is stalled at {pulled.stalled}. The next sync rotates the keys{then}.")
         self._rotate({target})
         landed = self.roster.entry(target)["removed"]["clear"]
-        self.compact(force=True)
+        self.compact()
         return Removal(cleared=landed, recovery_code_due=self.recovery_code_due())
 
     def recovery_code_due(self):
@@ -1385,7 +1384,7 @@ class SyncClient:
         if self.pull().stalled:
             raise SyncError(f"Sync is stalled, so the recovery code cannot change now. `{COMMAND} sync status` shows why.")
         code = self._rotate(new_recovery=True)
-        self.compact(force=True)
+        self.compact()
         return code
 
     @_locked
@@ -1469,7 +1468,7 @@ class SyncClient:
             report.sent = self.push()
         self._check_recovery_envelope()
         if self._compaction_due(self.relay.state()):
-            report.compacted = self.compact(force=True)
+            report.compacted = self.compact()
         return report
 
     def _settle_accounts(self):
@@ -1549,12 +1548,10 @@ class SyncClient:
                 or st["head"] - (snap["through"] if snap else 0) > COMPACT_PACKS)
 
     @_locked
-    def compact(self, force=False):
+    def compact(self):
         """Write the whole replica as a snapshot, announce it in this computer's chain, and make it current."""
         self._member()
         self._seal_allowed()
-        if not force and not self._compaction_due(self.relay.state()):
-            return False
         if self.pull().stalled or state.count_parked(self.db) or state.count_outbox(self.db):
             return False
         if records.changes(self.db, self.prefix):

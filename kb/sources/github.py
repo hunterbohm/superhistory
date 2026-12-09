@@ -14,11 +14,10 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import NamedTuple, Tuple
 
 from kb.mask import clip, mask
-from kb.sources import Item, Progress, SourceType
+from kb.sources import Item, Progress, SourceType, epoch, iso
 
 DAY = 86400
 SPAN_DAYS = 30
@@ -85,14 +84,6 @@ def run_gh(binary, args):
     return json.loads(proc.stdout)
 
 
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _epoch(iso):
-    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
-
-
 def _clip(text):
     text = (text or "").strip()
     return clip(text, BODY_CHARS)
@@ -104,9 +95,9 @@ def _login(who):
 
 def _search(options, start, end):
     rows = run_gh(options.gh, ["search", "issues", "--include-prs", f"--involves={options.involves}",
-                               f"--updated={_iso(start)}..{_iso(end)}", "--limit", str(SEARCH_CAP),
+                               f"--updated={iso(start)}..{iso(end)}", "--limit", str(SEARCH_CAP),
                                "--json", "repository,number,isPullRequest,updatedAt"])
-    return [Hit(r["repository"]["nameWithOwner"], r["number"], r["isPullRequest"], _epoch(r["updatedAt"]))
+    return [Hit(r["repository"]["nameWithOwner"], r["number"], r["isPullRequest"], epoch(r["updatedAt"]))
             for r in rows]
 
 
@@ -160,7 +151,7 @@ def _render(thread):
         head.append("labels " + ", ".join(thread.labels))
     blocks = [" | ".join(head) + "\n\n" + (thread.body or "(no description)")]
     blocks += [f"{p.author} ({p.at}{', ' + p.verdict if p.verdict else ''}): {p.text}".rstrip() for p in thread.posts]
-    return Item(hit.source_id, _iso(_epoch(thread.updated)), f"{hit.source_id} [{kind} {thread.state}]: {thread.title}",
+    return Item(hit.source_id, iso(epoch(thread.updated)), f"{hit.source_id} [{kind} {thread.state}]: {thread.title}",
                 "\n\n---\n\n".join(blocks),
                 {"url": thread.url, "repo": hit.repo, "number": hit.number, "kind": kind.lower(),
                  "state": thread.state},

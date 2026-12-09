@@ -17,10 +17,9 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from kb.mask import clip, is_auth_noise, mask, mask_all, typed_secrets
-from kb.sources import Item, Progress, SourceType
+from kb.sources import Item, Progress, SourceType, iso
 
 TOOL_CHARS = 300
 USER_CHARS = 3000
@@ -56,10 +55,6 @@ class Options:
 def _clip(text, n):
     text = " ".join(mask(text).split())  # masked first: joining would break a secret around a U+2028 in two
     return clip(text, n)
-
-
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _unwrap(text):
@@ -194,11 +189,11 @@ def render(db, profile, db_path, row, superseded=""):
     head = f"Hermes {platform} session, profile {profile}" + (f", {chat}" if chat else "")
     return {
         "source_id": f"{profile}:{sid}",
-        "ts": _iso(last_ts),
+        "ts": iso(last_ts),
         "title": f"[{profile}/{platform}] {title}",
         "content": head + "\n\n" + "\n\n".join(lines),
         "meta": {"path": f"{db_path}#{sid}", "profile": profile, "platform": source, "session_id": sid,
-                 "started": _iso(started)},
+                 "started": iso(started)},
     }
 
 

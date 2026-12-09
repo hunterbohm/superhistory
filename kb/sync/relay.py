@@ -34,13 +34,11 @@ ERROR_CODES = frozenset("""
     slot_exists slot_used slow_down
     snapshot_changed stale_epoch too_large unauthorized unknown_address unsupported_grant_type version_changed
 """.split())
-UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # A plain address: it is printed to the terminal, so nothing but these characters.
 SUPPORT_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TOKEN = re.compile(r"[!-~]{8,512}")
 USER_CODE = re.compile(r"[A-Z0-9]{8}")
-HEX64 = re.compile(r"[0-9a-f]{64}")
 MOMENT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})?")
 
 
@@ -50,10 +48,6 @@ def _shaped(ok, out):
     if not ok:
         raise RelayError(502, "bad_answer")
     return out
-
-
-def _count(x):
-    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 
 
 def _matches(pattern, x):
@@ -92,16 +86,16 @@ def _revocation(d):
 def _chain(d):
     """The last pack the device confirmed it sent: none yet, or its number and hash."""
     c = d.get("chain")
-    if not (isinstance(c, dict) and set(c) == {"dseq", "hash"} and _count(c["dseq"])):
+    if not (isinstance(c, dict) and set(c) == {"dseq", "hash"} and keys.is_count(c["dseq"])):
         return False
-    return c["hash"] is None if c["dseq"] == 0 else _matches(HEX64, c["hash"])
+    return c["hash"] is None if c["dseq"] == 0 else _matches(keys.HEX64, c["hash"])
 
 
 def _enrolled(out):
     """(device_id, token, sync_token, label) from a run that enrolled this computer, each in its shape."""
     out = _fields(out, "device_id", "token", "label", "renewed")
     sync = out.get("sync_token")
-    return _shaped(_matches(UUID, out["device_id"]) and _matches(TOKEN, out["token"]) and isinstance(out["label"], str)
+    return _shaped(_matches(keys.DEVICE_ID, out["device_id"]) and _matches(TOKEN, out["token"]) and isinstance(out["label"], str)
                    and isinstance(out["renewed"], bool) and (sync is None or _matches(TOKEN, sync)),
                    (out["device_id"], out["token"], sync, out["label"]))
 
@@ -109,7 +103,7 @@ def _enrolled(out):
 def _revoked(out):
     """The device ids a run revoked."""
     revoked = _fields(out, "revoked")["revoked"]
-    return _shaped(isinstance(revoked, list) and all(_matches(UUID, i) for i in revoked), revoked)
+    return _shaped(isinstance(revoked, list) and all(_matches(keys.DEVICE_ID, i) for i in revoked), revoked)
 
 
 # What a run answers, by the action it ran, and how its answer is read.
@@ -126,8 +120,8 @@ def _items(out, name):
 def _pack_list(out):
     packs = _items(out, "packs")
     return _shaped(all(
-        _count(p.get("seq")) and _count(p.get("epoch")) and _count(p.get("size"))
-        and (p.get("snapshot_id") is None or _matches(UUID, p.get("snapshot_id"))) for p in packs), packs)
+        keys.is_count(p.get("seq")) and keys.is_count(p.get("epoch")) and keys.is_count(p.get("size"))
+        and (p.get("snapshot_id") is None or _matches(keys.DEVICE_ID, p.get("snapshot_id"))) for p in packs), packs)
 
 
 class TransportError(Exception):
@@ -156,7 +150,7 @@ def _proof_for(code, resp):
         device_id = json.loads(resp).get("device_id")
     except (ValueError, AttributeError):
         return None
-    return device_id if isinstance(device_id, str) and UUID.fullmatch(device_id) else None
+    return device_id if isinstance(device_id, str) and keys.DEVICE_ID.fullmatch(device_id) else None
 
 
 def _wait(resp):
@@ -436,7 +430,7 @@ class App:
         body = {"client_id": "kb-cli", "action": action}
         out = _fields(_json(self._call(token, "POST", "/api/auth/device/code", body)), "device_code", "user_code")
         return _shaped(_matches(TOKEN, out["device_code"]) and _matches(USER_CODE, out["user_code"])
-                       and _count(out.get("interval", 5)), out)
+                       and keys.is_count(out.get("interval", 5)), out)
 
     def run(self, device_code, action, proof=None):
         """What the app did once the browser approved the code for `action`, read by its kind, or None while the browser
@@ -459,7 +453,7 @@ class App:
 
     def devices(self, token):
         devices = _items(_json(self._call(token, "GET", "/v1/devices")), "devices")
-        return _shaped(all(_matches(UUID, d.get("device_id")) and isinstance(d.get("label"), str)
+        return _shaped(all(_matches(keys.DEVICE_ID, d.get("device_id")) and isinstance(d.get("label"), str)
                            and (d.get("revoked_on") is None or _matches(DAY, d.get("revoked_on"))) and _revocation(d)
                            and _matches(ids.INSTALL_ID, d.get("prefix")) and _device_keys(d) and _chain(d)
                            for d in devices), devices)
@@ -467,16 +461,16 @@ class App:
     def roster_head(self, token):
         """(version, hash) of the newest roster link a member told the app it trusts, or (0, None)."""
         out = _fields(_json(self._call(token, "GET", "/v1/roster")), "version", "hash")
-        ok = set(out) == {"version", "hash"} and _count(out["version"]) and (
-            out["hash"] is None if out["version"] == 0 else _matches(HEX64, out["hash"]))
+        ok = set(out) == {"version", "hash"} and keys.is_count(out["version"]) and (
+            out["hash"] is None if out["version"] == 0 else _matches(keys.HEX64, out["hash"]))
         return _shaped(ok, (out["version"], out["hash"]))
 
     def roster_points(self, token, upto):
         """{(version, hash): whether a member still stands behind it} for every roster link a device confirmed while
         it was a member, up to `upto`."""
         points = _items(_json(self._call(token, "GET", f"/v1/roster/points?upto={upto}")), "points")
-        ok = all(set(p) == {"version", "hash", "active"} and _count(p["version"]) and 1 <= p["version"] <= upto
-                 and _matches(HEX64, p["hash"]) and isinstance(p["active"], bool) for p in points)
+        ok = all(set(p) == {"version", "hash", "active"} and keys.is_count(p["version"]) and 1 <= p["version"] <= upto
+                 and _matches(keys.HEX64, p["hash"]) and isinstance(p["active"], bool) for p in points)
         return _shaped(ok, {(p["version"], p["hash"]): p["active"] for p in points})
 
     def confirm_roster(self, token, version, digest):
@@ -493,8 +487,8 @@ class App:
         while after < upto:
             points = _items(_json(self._call(token, "GET", f"/v1/devices/{device_id}/chain?after={after}&upto={upto}")),
                             "points")
-            _shaped(all(set(p) == {"dseq", "hash"} and _count(p["dseq"]) and after < p["dseq"] <= upto
-                        and _matches(HEX64, p["hash"]) for p in points), None)
+            _shaped(all(set(p) == {"dseq", "hash"} and keys.is_count(p["dseq"]) and after < p["dseq"] <= upto
+                        and _matches(keys.HEX64, p["hash"]) for p in points), None)
             out.update((p["dseq"], p["hash"]) for p in points)
             if len(points) < CHAIN_PAGE:
                 break
@@ -504,8 +498,8 @@ class App:
     def members(self, token):
         """The ids of the devices the app records as members of the account's sync group."""
         members = _items(_json(self._call(token, "GET", "/v1/members")), "members")
-        return _shaped(all(set(m) == {"device_id", "added_by", "added_on"} and _matches(UUID, m["device_id"])
-                           and _matches(UUID, m["added_by"]) and _matches(MOMENT, m["added_on"]) for m in members),
+        return _shaped(all(set(m) == {"device_id", "added_by", "added_on"} and _matches(keys.DEVICE_ID, m["device_id"])
+                           and _matches(keys.DEVICE_ID, m["added_by"]) and _matches(MOMENT, m["added_on"]) for m in members),
                        {m["device_id"] for m in members})
 
     def add_member(self, token, device_id):
@@ -528,9 +522,9 @@ class Relay:
         ok = isinstance(st["group"], bool)
         if ok and st["group"]:
             snap = st.get("snapshot")
-            ok = (all(_count(st.get(k)) for k in ("epoch", "roster_version", "head", "pack_bytes"))
+            ok = (all(keys.is_count(st.get(k)) for k in ("epoch", "roster_version", "head", "pack_bytes"))
                   and isinstance(st.get("rotation_due"), bool) and isinstance(st.get("member"), bool)
-                  and (snap is None or isinstance(snap, dict) and _matches(UUID, snap.get("id")) and _count(snap.get("through"))))
+                  and (snap is None or isinstance(snap, dict) and _matches(keys.DEVICE_ID, snap.get("id")) and keys.is_count(snap.get("through"))))
         return _shaped(ok, st)
 
     def create_group(self, roster, envelope, recovery_envelope):
@@ -539,31 +533,31 @@ class Relay:
 
     def roster_links(self, after):
         links = [(link.get("version"), _blob(link.get("blob"))) for link in _items(self._get(f"/sync/roster?after={after}"), "links")]
-        return _shaped(all(_count(v) and b is not None for v, b in links), links)
+        return _shaped(all(keys.is_count(v) and b is not None for v, b in links), links)
 
     def envelope(self):
         out = _fields(self._get("/sync/envelope"), "epoch", "blob")
         blob = _blob(out["blob"])
-        return _shaped(_count(out["epoch"]) and blob is not None, (out["epoch"], blob))
+        return _shaped(keys.is_count(out["epoch"]) and blob is not None, (out["epoch"], blob))
 
     def put_roster(self, expected_version, roster, envelopes, recovery_envelope):
         version = _fields(self._send("PUT", "/sync/roster", {
             "expected_version": expected_version, "roster": b64e(roster),
             "envelopes": [{"device_id": d, "blob": b64e(b)} for d, b in envelopes],
             "recovery_envelope": b64e(recovery_envelope)}), "roster_version")["roster_version"]
-        return _shaped(_count(version), version)
+        return _shaped(keys.is_count(version), version)
 
     def rotate(self, expected_epoch, expected_version, roster, envelopes, recovery_envelope, recovery=False):
         out = _fields(self._send("POST", "/sync/rotate", {
             "expected_epoch": expected_epoch, "expected_version": expected_version, "roster": b64e(roster),
             "envelopes": [{"device_id": d, "blob": b64e(b)} for d, b in envelopes],
             "recovery_envelope": b64e(recovery_envelope), "recovery": recovery}), "epoch", "roster_version")
-        return _shaped(_count(out["epoch"]) and _count(out["roster_version"]), (out["epoch"], out["roster_version"]))
+        return _shaped(keys.is_count(out["epoch"]) and keys.is_count(out["roster_version"]), (out["epoch"], out["roster_version"]))
 
     def recovery(self):
         out = _fields(self._get("/sync/recovery"), "epoch", "roster_version", "blob")
         blob = _blob(out["blob"])
-        return _shaped(_count(out["epoch"]) and _count(out["roster_version"]) and blob is not None,
+        return _shaped(keys.is_count(out["epoch"]) and keys.is_count(out["roster_version"]) and blob is not None,
                        (out["epoch"], out["roster_version"], blob))
 
     def put_recovery(self, expected_version, blob):
@@ -578,7 +572,7 @@ class Relay:
         if snapshot:
             headers[f"{head}-Snapshot"] = snapshot
         seq = _fields(self._send("PUT", f"/sync/packs/{pack_id}", raw=blob, headers=headers), "seq")["seq"]
-        return _shaped(_count(seq), seq)
+        return _shaped(keys.is_count(seq), seq)
 
     def packs(self, after, limit=200):
         return _pack_list(self._get(f"/sync/packs?after={after}&limit={limit}"))

@@ -155,9 +155,9 @@ class QuotaCompactionTest(unittest.TestCase):
         a.sync()
         b.sync()
         a.item("notes", "x", "temporary edit")
-        self.assertFalse(a.client.compact(force=True), "an edit not sent yet waits for a sync")
+        self.assertFalse(a.client.compact(), "an edit not sent yet waits for a sync")
         a.sync()
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         c = self.world.computer("computer 3")
         self.world.pair(a, c)
         c.sync()
@@ -173,8 +173,8 @@ class QuotaCompactionTest(unittest.TestCase):
         before = (group.snapshot, [p["seq"] for p in group.packs])
         self.world.fake.refuse_packs = "quota_total"
         with self.assertRaises(relay.RelayError) as caught:
-            a.client.compact(force=True)
+            a.client.compact()
         self.assertEqual((caught.exception.status, caught.exception.code), (507, "quota_total"))
         self.assertEqual((group.snapshot, [p["seq"] for p in group.packs]), before)
         self.world.fake.refuse_packs = None
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())

@@ -39,6 +39,19 @@ class Paths:
     def log(self, name):
         return self.log_dir / f"{name}.log"
 
+    def save_key(self, filename, value):
+        """Write `value` to keys/<filename> and return its path. The folder ends up 0700 and the file 0600 even when
+        either already existed with a looser mode."""
+        folder = self.keys_dir
+        os.makedirs(folder, exist_ok=True)
+        os.chmod(folder, 0o700)
+        path = folder / filename
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            fh.write(value + "\n")
+        return path
+
     def for_try(self):
         """The same config, with the database, logs and cache in a `try` folder of their own."""
         return dataclasses.replace(self, data_dir=self.data_dir / "try", log_dir=self.log_dir / "try",

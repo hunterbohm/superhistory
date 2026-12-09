@@ -91,6 +91,15 @@ class InstallTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not hold superhistory's source", result.stderr)
 
+    def test_from_without_a_folder_is_refused_before_anything_else(self):
+        # A missing archive, so a run that went on to download would fail without the network.
+        for args in (["--from"], ["--from="], ["--from", ""]):
+            result = subprocess.run(["sh", os.path.join(REPO, "install.sh"), *args], capture_output=True, text=True,
+                                    timeout=120, env=self.env(SUPERHISTORY_ARCHIVE_URL=f"file://{self.tmp}/none.tar.gz"))
+            self.assertEqual(result.returncode, 2, args)
+            self.assertIn("--from takes the folder of a superhistory checkout", result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local")))
+
     def test_install_function_writes_a_shim_pinned_to_one_python(self):
         command = _install.install(REPO, os.path.join(self.tmp, "app"), os.path.join(self.tmp, "bin"), "/opt/py 3/python3")
         text = open(command).read()

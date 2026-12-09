@@ -103,8 +103,7 @@ def run_unit(db, source, host, reader, log, prefix):
         try:
             if not isinstance(event, (Item, Gone)):
                 raise TypeError(f"not an event: a {type(event).__name__}")
-            if not isinstance(event, Progress) and secret_in_id(event.source_id,
-                                                                 id_names(getattr(event, "meta", None))):
+            if secret_in_id(event.source_id, id_names(getattr(event, "meta", None))):
                 if source.type.all_or_nothing:
                     raise ValueError("an item's id looks like it holds a secret; give it an id that does not")
                 log.warning("%s@%s: skipped %s, whose name looks like it holds a secret; rename it to index it",

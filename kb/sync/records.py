@@ -9,14 +9,13 @@ import json
 import re
 from datetime import datetime
 
-from . import egress, state
+from . import egress, keys, state
 from .. import ids, store
 from ..mask import KEY_WORD
 
 # The rows whose source_id `kb.ids.owner` gives to one install: "<id>", "<id>:..." and "<id>@<host>:...". Its arguments
 # come from `owned_args`, and the bare "<id>" term is there only so this agrees with `kb.ids.owner` exactly.
 OWNED = "(source_id = ? OR substr(source_id, 1, ?) IN (?, ?))"
-_HEX64 = re.compile(r"[0-9a-f]{64}")
 HOST_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")  # the names kb's config allows a host
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
@@ -82,10 +81,6 @@ def to_json(rec):
     return json.dumps(to_wire(rec), ensure_ascii=False, separators=(",", ":"))
 
 
-def _is_int(x):
-    return isinstance(x, int) and not isinstance(x, bool)
-
-
 def _is_unicode(obj):
     """Whether every string in a record encodes as UTF-8. JSON can carry a lone surrogate, which SQLite refuses only
     once a write is under way, and the store, the versions and the parked records all key on the ids."""
@@ -107,7 +102,7 @@ def from_wire(obj):
     head = {"k", "v"} if kind == "snapshot" else {"k", "v", "s", "i"}
     if set(obj) != head | set(spec):
         raise BadRecord(f"{kind} record has the wrong fields")
-    if not _is_int(obj["v"]) or obj["v"] < 0:
+    if not keys.is_count(obj["v"]):
         raise BadRecord("bad version")
     source, source_id = obj.get("s", ""), obj.get("i", "")
     if kind != "snapshot" and not (isinstance(source, str) and source and isinstance(source_id, str)
@@ -161,7 +156,7 @@ def _reads_back(meta, of_hash):
         return False
     if "prefix" in meta and not ({"at", "of_chars"} <= meta.keys() and isinstance(meta["prefix"], str)):
         return False
-    if "of_chars" in meta and not (_is_int(meta["of_chars"]) and meta["of_chars"] >= 0):
+    if "of_chars" in meta and not keys.is_count(meta["of_chars"]):
         return False
     return "at" not in meta or _is_aware_time(meta["at"])
 
@@ -192,7 +187,7 @@ def _check_supersede(body):
 
 
 def _check_snapshot(body):
-    if not (_UUID.fullmatch(body["id"]) and body["through"] >= 0 and body["parts"] >= 1 and _HEX64.fullmatch(body["manifest"])):
+    if not (_UUID.fullmatch(body["id"]) and body["through"] >= 0 and body["parts"] >= 1 and keys.HEX64.fullmatch(body["manifest"])):
         raise BadRecord("bad snapshot")
 
 
@@ -409,15 +404,15 @@ _READ = {"item": lambda db, s, i, m: read_item(db, s, i), "summary": lambda db, 
          "supersede": read_mark}
 
 
-def changes(db, own, sent_table=state.sent):
-    """Every own item, summary and mark that differs from what `sent_table` (sync_sent by default) says went out, as
-    (key, record or None, digest or None).
+def changes(db, own):
+    """Every own item, summary and mark that differs from what sync_sent says went out, as (key, record or None,
+    digest or None).
 
     Read in one transaction. Records carry v=0 until the caller gives them versions.
     """
     db.execute("BEGIN")
     try:
-        sent = {k: d for k, d in sent_table(db).items() if (k[3] if k[0] == "supersede" else ids.owner(k[2])) == own}
+        sent = {k: d for k, d in state.sent(db).items() if (k[3] if k[0] == "supersede" else ids.owner(k[2])) == own}
         now = _own_digests(db, own)
         out = []
         for key, digest in now.items():

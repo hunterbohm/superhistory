@@ -237,24 +237,22 @@ def _sha256(path):
 def snapshot(db_path, out):
     """A consistent copy of the store at `db_path` in the new file `out`, made with SQLite's backup API: it reads one
     moment of the store, so an ingest writing meanwhile is neither blocked nor half in the copy. Returns (items, rows)."""
-    try:
-        src = store.peek(db_path)
-        dst = sqlite3.connect(out)
-    except sqlite3.Error as exc:
-        raise BackupError(f"could not open the knowledge base at {db_path} ({exc})") from None
-    try:
-        src.backup(dst)
-        dst.execute("PRAGMA journal_mode=DELETE")  # one file, nothing left in a journal
-        found = dst.execute("PRAGMA integrity_check").fetchone()[0]
-        if found != "ok":
-            raise BackupError(f"the knowledge base at {db_path} is damaged ({found}), and a backup of it could not be "
-                              f"restored, so none was made")
-        return _counts(dst)
-    except sqlite3.Error as exc:
-        raise BackupError(f"could not copy the knowledge base at {db_path} ({exc})") from None
-    finally:
-        dst.close()
-        src.close()
+    with contextlib.ExitStack() as opened:
+        try:
+            src = opened.enter_context(contextlib.closing(store.peek(db_path)))
+            dst = opened.enter_context(contextlib.closing(sqlite3.connect(out)))
+        except sqlite3.Error as exc:
+            raise BackupError(f"could not open the knowledge base at {db_path} ({exc})") from None
+        try:
+            src.backup(dst)
+            dst.execute("PRAGMA journal_mode=DELETE")  # one file, nothing left in a journal
+            found = dst.execute("PRAGMA integrity_check").fetchone()[0]
+            if found != "ok":
+                raise BackupError(f"the knowledge base at {db_path} is damaged ({found}), and a backup of it could not "
+                                  f"be restored, so none was made")
+            return _counts(dst)
+        except sqlite3.Error as exc:
+            raise BackupError(f"could not copy the knowledge base at {db_path} ({exc})") from None
 
 
 def _counts(db):

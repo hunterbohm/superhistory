@@ -122,7 +122,7 @@ class PinnedTailTest(unittest.TestCase):
             self.assertFalse(a.has("notes", last))
             self.assertEqual(report.missing, ("computer 3",), "computer 1 says the pinned pack has not arrived")
             self.assertIn("computer 3", " ".join(a.client.status()["problems"]))
-            self.assertTrue(b.client.compact(force=True))
+            self.assertTrue(b.client.compact())
             report = a.sync()
         self.assertTrue(a.has("notes", last), "the pinned pack arrives with the snapshot")
         self.assertEqual(report.missing, ())

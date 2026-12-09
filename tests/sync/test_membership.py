@@ -111,7 +111,7 @@ class MembershipTest(unittest.TestCase):
             comp.sync()
         held = b.item("notes", "b1", "only the snapshot holds this once compaction runs")
         b.sync()
-        self.assertTrue(b.client.compact(force=True))  # computers 1 and 3 are behind the snapshot
+        self.assertTrue(b.client.compact())  # computers 1 and 3 are behind the snapshot
         self.steal(b)
         self.world.fake.remove(b.client.device_id, False)
         for comp in (c, a):

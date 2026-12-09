@@ -487,7 +487,7 @@ class MaliciousRelayTest(unittest.TestCase):
         self.hide_the_removal(refuse_rotation=True)
         b.item("notes", "b1", "written after computer 3 was removed")
         before = len(self.uploads())
-        for send in (b.sync, b.client.push, lambda: b.client.compact(force=True)):
+        for send in (b.sync, b.client.push, lambda: b.client.compact()):
             with self.assertRaises(relay.TransportError):
                 send()
         self.assertEqual(len(self.uploads()), before, "nothing went up under the key computer 3 still holds")
@@ -674,10 +674,10 @@ class MaliciousRelayTest(unittest.TestCase):
         with mock.patch.object(fake, "_rotation_due", lambda group: False), \
                 mock.patch.object(b.client, "pull", pull_then_remove_computer_3):
             # The edit the pull's hook makes is not sent yet, so no snapshot may hold it under its old version.
-            self.assertFalse(b.client.compact(force=True), "an edit not sent yet waits for a sync")
+            self.assertFalse(b.client.compact(), "an edit not sent yet waits for a sync")
         self.assertEqual(uploads, [], "nothing was sealed")
         b.sync()
-        self.assertTrue(b.client.compact(force=True))
+        self.assertTrue(b.client.compact())
         self.assertTrue(uploads, "the snapshot went up")
         self.assert_no_key_of(c, uploads)
         self.assertEqual({epoch for epoch, _ in uploads}, {2}, "the snapshot is sealed under a key computer 3 never held")
@@ -698,7 +698,7 @@ class MaliciousRelayTest(unittest.TestCase):
 
         with mock.patch.object(fake, "_rotation_due", lambda group: False), \
                 mock.patch.object(b.client, "pull", pull_then_remove_computer_3):
-            compacted = b.client.compact(force=True)
+            compacted = b.client.compact()
         self.assertTrue(removed, "the removal landed during compaction's pull")
         self.assert_no_key_of(c, uploads)  # whatever epoch a part names, no key computer 3 holds may open it
         self.assertTrue(compacted, "with nothing unsent, the compaction goes ahead")
@@ -726,7 +726,7 @@ class MaliciousRelayTest(unittest.TestCase):
         fake.before_hooks.append(note)
         with mock.patch.object(fake, "_rotation_due", lambda group: False), \
                 mock.patch.object(records, "replica", remove_computer_3_while_the_snapshot_is_read):
-            b.client.compact(force=True)
+            b.client.compact()
         self.assertTrue(landed, "the removal landed while the snapshot was read")
         self.assertNotIn(1, snapshot_epochs, "no snapshot went up under the key computer 3 holds")
         self.assertIsNotNone(b.client.roster.entry(c.client.device_id)["removed"])
@@ -920,7 +920,7 @@ class MaliciousRelayTest(unittest.TestCase):
         a.sync()
         held = c.item("notes", "c1", "only the snapshot holds this once compaction runs")
         c.sync()
-        self.assertTrue(c.client.compact(force=True))
+        self.assertTrue(c.client.compact())
         self.world.fake.remove(c.client.device_id)
         for comp in (b, a):  # both are behind the snapshot, and neither has seen the removal
             self.assertIsNone(comp.sync().stalled)
@@ -937,7 +937,7 @@ class MaliciousRelayTest(unittest.TestCase):
             put_item(store, "notes", keep, "2026-10-01", "Keep", "a real item computer 3 never saw", {})
         c.item("notes", "c1", "computer 3's note")
         c.sync()
-        self.assertTrue(c.client.compact(force=True))  # computer 3's snapshot lacks keep
+        self.assertTrue(c.client.compact())  # computer 3's snapshot lacks keep
         self.world.fake.remove(c.client.device_id)
 
         self.assertIsNone(b.sync().stalled)  # computer 2 is behind the snapshot and applies it
@@ -946,7 +946,7 @@ class MaliciousRelayTest(unittest.TestCase):
 
         a.sync()  # computer 1 still holds keep; its pack and then its snapshot carry it back
         self.assertIsNone(a.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         self.assertIsNone(b.sync().stalled)
         self.assertTrue(b.has("notes", keep), "a remaining member's snapshot brings the item back; none is lost for good")
 
@@ -1125,7 +1125,7 @@ class MaliciousRelayTest(unittest.TestCase):
         a.item("notes", "a1", "before the snapshot")
         a.sync()
         first = dict(group.packs[-1])
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         older = (group.snapshot, [dict(p) for p in group.packs])
         announce = dict(group.packs[-1])
         newer = a.item("notes", "newer", "written after the snapshot")
@@ -1154,7 +1154,7 @@ class MaliciousRelayTest(unittest.TestCase):
         a.item("notes", "a1", "before the snapshot")
         a.sync()
         first = dict(group.packs[-1])
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         older = (group.snapshot, [dict(p) for p in group.packs])
         d = self.world.computer("computer 4")
         self.world.pair(a, d)

@@ -247,17 +247,18 @@ def cmd_ingest(paths, config, args):
         if not held:
             log.info("another ingest is running; exiting")
             return 0
-        db = store.connect(paths.db)
-        config = _own(paths, config)
-        failures = ingest.run(db, config, log, args.only or (), not args.no_summaries,
-                              memo=paths.cache_dir / "mask-memo.sqlite")
-        failures += ingest.after(paths, config, db, log)
+        with contextlib.closing(store.connect(paths.db)) as db:
+            config = _own(paths, config)
+            failures = ingest.run(db, config, log, args.only or (), not args.no_summaries,
+                                  memo=paths.cache_dir / "mask-memo.sqlite")
+            failures += ingest.after(paths, config, db, log)
         return 1 if failures else 0
 
 
 def cmd_summarize(paths, config, args):
     if args.estimate:
-        totals = summarize.estimate(open_db(paths), _own(paths, config), args.source)
+        with contextlib.closing(open_db(paths)) as db:
+            totals = summarize.estimate(db, _own(paths, config), args.source)
         print(f"{'source':<20}{'items':>8}{'characters':>14}")
         for src, (n, chars) in sorted(totals.items()):
             print(f"{src:<20}{n:>8,}{chars:>14,}")
@@ -268,8 +269,8 @@ def cmd_summarize(paths, config, args):
     with store.exclusive(paths.lock) as held:
         if not held:
             raise Fail("an ingest or summarize run holds the lock; try again later")
-        with memo(paths.cache_dir / "mask-memo.sqlite"):
-            summarize.run(store.connect(paths.db), _own(paths, config), model, log, args.limit, args.source)
+        with memo(paths.cache_dir / "mask-memo.sqlite"), contextlib.closing(store.connect(paths.db)) as db:
+            summarize.run(db, _own(paths, config), model, log, args.limit, args.source)
     return 0
 
 
@@ -311,11 +312,7 @@ def cmd_login(paths, config, args):
         token = gmail.oauth_login(client_id, secret.reveal())
     else:
         token = gmail.oauth_login(client_id, secret.reveal(), scope=scope)
-    os.makedirs(paths.keys_dir, mode=0o700, exist_ok=True)
-    key_file = paths.keys_dir / f"{args.source}.refresh-token"
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(token + "\n")
+    key_file = paths.save_key(f"{args.source}.refresh-token", token)
     print(f"Signed in. Saved the refresh token to {key_file}, readable only by you.")
     if source.type_name == "plugin":
         if source.options.secrets.get("refresh_token") != config_mod.Secret(f"file:{key_file}"):

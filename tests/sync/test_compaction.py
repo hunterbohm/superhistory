@@ -46,7 +46,7 @@ class CompactionTest(unittest.TestCase):
         b.sync()
         later = a.item("notes", "later", "written while computer 3 is away")
         a.sync()
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         group = self.world.fake.group(EMAIL)
         through = group.snapshot[1]
         self.assertFalse([s for s in change_seqs(group) if s <= through], "the Gone pack left the relay")
@@ -81,11 +81,11 @@ class CompactionTest(unittest.TestCase):
             if method == "POST" and path == "/sync/compact" and a_wins_first.armed and \
                     headers.get("authorization") == f"Bearer {b.client.relay.token}":
                 a_wins_first.armed = False
-                self.assertTrue(a.client.compact(force=True))
+                self.assertTrue(a.client.compact())
         a_wins_first.armed = True
         fake.before(a_wins_first)
 
-        self.assertFalse(b.client.compact(force=True), "the second compaction fails its compare-and-swap and stops")
+        self.assertFalse(b.client.compact(), "the second compaction fails its compare-and-swap and stops")
         self.assertFalse(a_wins_first.armed)
         self.assertEqual(self.snapshot_author(a), a.client.device_id)
         group = fake.group(EMAIL)
@@ -103,7 +103,7 @@ class CompactionTest(unittest.TestCase):
         b.item("notes", "b1", "from b")
         for comp in (a, b, a, b):
             comp.sync()
-        self.assertTrue(b.client.compact(force=True))
+        self.assertTrue(b.client.compact())
         self.assertEqual(self.snapshot_author(a), b.client.device_id)
         c = self.world.computer("computer 3")
         self.assertIsNone(self.world.pair(a, c).stalled)
@@ -115,7 +115,7 @@ class CompactionTest(unittest.TestCase):
         b.item("notes", "b1", "from b")
         for comp in (a, b, a, b):
             comp.sync()
-        self.assertTrue(b.client.compact(force=True))
+        self.assertTrue(b.client.compact())
         fake = self.world.fake
 
         def compaction_never_lands(method, path, headers):
@@ -195,7 +195,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         a, b, c = self.a, self.b, self.c
         theirs = b.item("notes", "b1", "computer 2's note")
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))  # computer 3 never pulled computer 2's pack, now compacted
+        self.assertTrue(a.client.compact())  # computer 3 never pulled computer 2's pack, now compacted
         mine = c.item("notes", "c1", "computer 3's note, sent after the snapshot")
         c.client.push()
         report = c.sync()
@@ -209,7 +209,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         a, b, c = self.a, self.b, self.c
         theirs = b.item("notes", "b1", "computer 2's note, compacted before computer 3 pulls it")
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         group = self.world.fake.group(EMAIL)
         self.assertGreater(group.snapshot[1], state.get(c.db, "cursor", 0))
         seen = []
@@ -229,7 +229,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         a, b, c = self.a, self.b, self.c
         theirs = b.item("notes", "b1", "computer 2's note, which computer 2 confirmed it sent")
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         group = self.world.fake.group(EMAIL)
         cursor = state.get(c.db, "cursor", 0)
         self.assertGreater(group.snapshot[1], cursor)
@@ -246,7 +246,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         report = c.client.pull()
         self.assertIn("has not served packs confirmed by computer 2", report.stalled or "",
                       "while the relay hides the compaction, the pull stops and names whose packs are missing")
-        self.assertFalse(c.client.compact(force=True), "and nothing short of them is compacted")
+        self.assertFalse(c.client.compact(), "and nothing short of them is compacted")
         lying[0] = False
         self.assertIsNone(c.client.pull().stalled)
         self.assertTrue(c.has("notes", theirs), "once the relay names its snapshot, the pull takes it")
@@ -287,7 +287,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         self.world.fake.revoke(b.client.device_id, clear=False)
         with mock.patch.object(a.client, "_compaction_due", return_value=False):
             self.assertIsNone(a.sync().stalled)  # finishes the removal
-        self.assertTrue(a.client.compact(force=True))  # computer 2's pack now lives only in the snapshot
+        self.assertTrue(a.client.compact())  # computer 2's pack now lives only in the snapshot
         seen = []
 
         def before_the_compaction(method, path, status, out):
@@ -308,8 +308,8 @@ class SnapshotCoverageTest(unittest.TestCase):
         a, b, c = self.a, self.b, self.c
         theirs = b.item("notes", "b1", "computer 2's note")
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
-        self.assertTrue(a.client.compact(force=True))  # the first announcement is compacted too
+        self.assertTrue(a.client.compact())
+        self.assertTrue(a.client.compact())  # the first announcement is compacted too
         seen = []
 
         def before_the_compaction(method, path, status, out):
@@ -327,7 +327,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         group = self.world.fake.group(EMAIL)
         a.item("notes", "a1", "computer 1's first note")
         self.assertIsNone(a.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         later = []
         for name in ("a2", "a3"):
             later.append(a.item("notes", name, f"computer 1's note {name}"))
@@ -335,7 +335,7 @@ class SnapshotCoverageTest(unittest.TestCase):
                 self.assertIsNone(a.sync().stalled)
         stale = [dict(p) for p in group.packs if p["snapshot_id"] is None][-2:]
         self.assertIsNone(b.sync().stalled)
-        self.assertTrue(b.client.compact(force=True))  # a newer snapshot, which holds both of computer 1's packs
+        self.assertTrue(b.client.compact())  # a newer snapshot, which holds both of computer 1's packs
         group.packs = sorted(group.packs + stale, key=lambda p: p["seq"])  # still listed, as on a page fetched before
         seen = []
 
@@ -358,7 +358,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         for n in (1, 2):
             a.item("notes", f"a{n}", f"computer 1's note {n}")
             self.assertIsNone(a.sync().stalled)
-            self.assertTrue(a.client.compact(force=True))
+            self.assertTrue(a.client.compact())
             snapshots.append({"id": group.snapshot[0], "through": group.snapshot[1]})
             kept.update({p["seq"]: dict(p) for p in group.packs})  # its parts and announcement, which a relay can keep
             self.assertIsNone(c.sync().stalled)  # computer 3 takes it
@@ -396,7 +396,7 @@ class SnapshotCoverageTest(unittest.TestCase):
         other = b.key("other")
         self.world.forge(b, [item(other, "another pack at the same place", int(self.world.now * 1000))])
         self.assertIsNone(a.sync().stalled)
-        self.assertTrue(a.client.compact(force=True))  # its heads name the other pack where computer 3 applied the first
+        self.assertTrue(a.client.compact())  # its heads name the other pack where computer 3 applied the first
         report = c.sync()
         self.assertIn("forks", report.stalled or "", "a fork stops the pull, visibly")
         self.assertTrue(c.has("notes", first) and not c.has("notes", other), "and nothing of the fork applies")
@@ -555,7 +555,7 @@ class ListingBoundsTest(unittest.TestCase):
                 self.assertIsNone(comp.sync().stalled)
                 self.assertTrue(all(comp.has("notes", name) for name in names), "what the person kept arrived")
                 self.assertTrue(comp.client.roster.entry(b.client.device_id)["removed"], "the removal finished")
-            self.assertTrue(a.client.compact(force=True))
+            self.assertTrue(a.client.compact())
 
     def test_a_removed_computers_backlog_past_both_limits_arrives_over_several_syncs(self):
         # Round 18's sequence: the backlog is longer than even the limit on signed packs. A read-ahead that limit stops
@@ -580,7 +580,7 @@ class ListingBoundsTest(unittest.TestCase):
                         break
                 self.assertTrue(all(comp.has("notes", name) for name in names), "what the person kept arrived")
                 self.assertTrue(comp.client.roster.entry(b.client.device_id)["removed"], "the removal finished")
-            self.assertTrue(a.client.compact(force=True))
+            self.assertTrue(a.client.compact())
 
     def test_an_endless_chain_signed_with_a_removed_computers_key_stops_at_its_own_limit(self):
         # A relay holding a removed computer's key can sign packs at ever later places in its chain. Each costs a
@@ -642,7 +642,7 @@ class ListingBoundsTest(unittest.TestCase):
     def test_a_snapshot_listed_with_one_part_again_and_again_stops_at_the_first(self):
         self.a.item("notes", "a1", "computer 1's note")
         self.a.sync()
-        self.assertTrue(self.a.client.compact(force=True))
+        self.assertTrue(self.a.client.compact())
         c, snap = self.c.client, self.c.client.relay.state()["snapshot"]
         (part,) = c.relay.snapshot_parts(snap["id"])
         fetched, fetch = [], c.relay.pack

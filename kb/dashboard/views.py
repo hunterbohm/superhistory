@@ -206,7 +206,7 @@ def overview(db, catalog, paths, config):
                    key=lambda g: (-g.count, g.name.casefold()))[:TOP]
     newest = max((e.ts for e in catalog.entries), default=None)
     return {
-        "now": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "now": store.now_iso(),
         "db_mb": round(os.path.getsize(paths.db) / 1e6, 1) if paths.db.exists() else 0,
         "items": len(catalog.entries), "rows": docs[0], "summaries": docs[1] or 0, "families": counts,
         "newest": newest, "last_ingest": store.last_ingest(db), "stale_hours": STALE_HOURS,

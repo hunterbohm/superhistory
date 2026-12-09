@@ -84,25 +84,24 @@ def is_kb_command(text, name):
 def run(paths, config, name, stdin_text):
     if os.environ.get(NESTED_ENV) or os.environ.get(GROK_ENV):
         return ""
+    # A hook that fails prints nothing, so it never breaks the agent; the check log keeps the error's type.
     try:
-        found = load(name).request(json.loads(stdin_text))
-    except Exception:
-        return ""
-    if not found:
+        agent = load(name)
+        event = json.loads(stdin_text)
+        found = agent.request(event)
+        if not found:
+            return ""
+        started = time.monotonic()
+        transcript = event.get("transcript_path") if isinstance(event, dict) else None
+        offset = _turns.size(transcript) or 0
+        # Asked of the installed entry, not assumed: an entry from before background hooks still makes the agent wait,
+        # and waiting there for a tool call would hold every message up.
+        background = bool(agent.in_background and agent.in_background(os.path.expanduser("~")))
+    except Exception as exc:
+        check.write_log(paths.log("check"), {"hook": name, "error": type(exc).__name__})
         return ""
     message, before, session = found
-    started = time.monotonic()
-    event = json.loads(stdin_text)
-    transcript = event.get("transcript_path") if isinstance(event, dict) else None
-    offset = _turns.size(transcript) or 0
     wanted = None
-    agent = load(name)
-    # Asked of the installed entry, not assumed: an entry from before background hooks still makes the agent wait,
-    # and waiting there for a tool call would hold every message up.
-    try:
-        background = bool(agent.in_background and agent.in_background(os.path.expanduser("~")))
-    except Exception:
-        return ""
     if background:
         # Printed while the model writes its last answer, records would come with the next message, which is about
         # something else. They go out only while a tool call runs, since the request after it reads them.
@@ -110,7 +109,7 @@ def run(paths, config, name, stdin_text):
             return _turns.await_reader(transcript, message, offset, started + _turns.WAIT_SECONDS) == "ready"
     text = check.answer(paths, config, json.dumps({"message": message, "before": before}), session or "",
                         still_wanted=wanted)
-    return load(name).reply(text) if text else ""
+    return agent.reply(text) if text else ""
 
 
 def fill(template, values):

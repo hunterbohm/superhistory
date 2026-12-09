@@ -173,7 +173,7 @@ class RemovalTest(unittest.TestCase):
 
     def test_a_computer_that_joins_from_an_older_snapshot_gets_none_of_it(self):
         a, b, c, _ = self.three()
-        self.assertTrue(a.client.compact(force=True))
+        self.assertTrue(a.client.compact())
         older = self.world.fake.group(EMAIL).snapshot
         self.world.fake.before(no_compaction)
         with self.assertRaises(relay.TransportError):

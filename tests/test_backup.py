@@ -332,6 +332,18 @@ class RefusalTest(BackupCase):
                 self.make()
 
 
+class SnapshotTest(BackupCase):
+    def test_a_copy_that_cannot_be_opened_still_closes_the_store(self):
+        opened = []
+        real_peek = store.peek
+        with mock.patch.object(store, "peek", lambda path: opened.append(real_peek(path)) or opened[-1]):
+            with self.assertRaisesRegex(backup.BackupError, "could not open"):
+                backup.snapshot(self.paths.db, str(self.tmp / "missing" / "copy.sqlite"))
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            opened[0].execute("SELECT 1")
+
+
 class ReplaceTest(BackupCase):
     def setUp(self):
         super().setUp()

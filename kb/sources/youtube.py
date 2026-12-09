@@ -26,12 +26,11 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Tuple
 
 from kb import COMMAND
 from kb.mask import clip, mask
-from kb.sources import Item, SourceType
+from kb.sources import Item, SourceType, epoch, iso
 
 DAY = 86400
 WAIT_DAYS = 1
@@ -108,21 +107,13 @@ def channel_id(channel):
     raise RuntimeError(mask(f"found no YouTube channel at {channel_url(channel)}"))
 
 
-def _epoch(iso):
-    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
-
-
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def feed(cid):
     """The channel's newest uploads as (video id, publish time), newest first."""
     try:
         root = ET.fromstring(fetch(FEED.format(cid)))
     except ET.ParseError as exc:
         raise RuntimeError(f"the YouTube feed for {cid} is not readable: {exc}") from None
-    return [(e.findtext("yt:videoId", "", ATOM), _epoch(e.findtext("a:published", "", ATOM)))
+    return [(e.findtext("yt:videoId", "", ATOM), epoch(e.findtext("a:published", "", ATOM)))
             for e in root.findall("a:entry", ATOM)]
 
 
@@ -230,7 +221,7 @@ def _render(info, words, mark):
               clip((info.get("description") or "").strip(), TEXT_CHARS) or "(no description)"]
     if words:
         blocks.append("Transcript:\n" + clip(words, TRANSCRIPT_CHARS))
-    return Item(info["id"], _iso(when), info.get("title") or info["id"], "\n\n".join(blocks),
+    return Item(info["id"], iso(when), info.get("title") or info["id"], "\n\n".join(blocks),
                 {"url": info.get("webpage_url") or f"https://www.youtube.com/watch?v={info['id']}",
                  "channel": info.get("channel") or "", "kind": kind, "duration": info.get("duration") or 0},
                 mark)

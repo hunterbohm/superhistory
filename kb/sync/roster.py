@@ -15,7 +15,6 @@ from .. import ids
 from ..mask import mask
 
 LINK_KEYS = {"version", "epoch", "prev_hash", "signer", "entries", "keys"}
-_HEX64 = re.compile(r"[0-9a-f]{64}")
 ENTRY_KEYS = {"device_id", "prefix", "age_recipient", "ssh_key", "label", "added_in", "accounts", "removed"}
 REMOVED_KEYS = {"in_version", "head_dseq", "head_hash", "clear"}
 FIXED = ("prefix", "age_recipient", "ssh_key", "label", "added_in")
@@ -37,10 +36,6 @@ def link_hash(link):
     return hashlib.sha256(pack.canonical(link)).hexdigest()
 
 
-def _int(x, low):
-    return isinstance(x, int) and not isinstance(x, bool) and x >= low
-
-
 def valid_label(label):
     """A label is printable, short, and holds no code, source_id or phone number and nothing `kb.mask.mask` would hide,
     so it can be shown and stored as is."""
@@ -49,7 +44,7 @@ def valid_label(label):
 
 
 def valid_digests(accounts):
-    return (isinstance(accounts, list) and all(isinstance(d, str) and _HEX64.fullmatch(d) for d in accounts)
+    return (isinstance(accounts, list) and all(isinstance(d, str) and keys.HEX64.fullmatch(d) for d in accounts)
             and accounts == sorted(set(accounts)))
 
 
@@ -58,11 +53,11 @@ def check_entry(e):
           and keys.DEVICE_ID.fullmatch(e["device_id"]) and isinstance(e["prefix"], str)
           and ids.INSTALL_ID.fullmatch(e["prefix"]) and isinstance(e["age_recipient"], str)
           and keys.AGE_RECIPIENT.fullmatch(e["age_recipient"]) and isinstance(e["ssh_key"], str)
-          and keys.SSH_KEY.fullmatch(e["ssh_key"]) and valid_label(e["label"]) and _int(e["added_in"], 1)
+          and keys.SSH_KEY.fullmatch(e["ssh_key"]) and valid_label(e["label"]) and keys.is_count(e["added_in"], 1)
           and valid_digests(e["accounts"]))
     r = e.get("removed") if ok else None
     if ok and r is not None:
-        ok = (isinstance(r, dict) and set(r) == REMOVED_KEYS and _int(r["in_version"], 2) and _int(r["head_dseq"], 0)
+        ok = (isinstance(r, dict) and set(r) == REMOVED_KEYS and keys.is_count(r["in_version"], 2) and keys.is_count(r["head_dseq"])
               and isinstance(r["head_hash"], str) and isinstance(r["clear"], bool))
     if not ok:
         raise keys.Refused("bad roster entry")
@@ -70,10 +65,10 @@ def check_entry(e):
 
 
 def check_link(link):
-    ok = (isinstance(link, dict) and set(link) == LINK_KEYS and _int(link["version"], 1) and _int(link["epoch"], 1)
+    ok = (isinstance(link, dict) and set(link) == LINK_KEYS and keys.is_count(link["version"], 1) and keys.is_count(link["epoch"], 1)
           and isinstance(link["prev_hash"], str) and isinstance(link["signer"], str)
           and isinstance(link["entries"], list) and link["entries"]
-          and isinstance(link["keys"], str) and _HEX64.fullmatch(link["keys"]))
+          and isinstance(link["keys"], str) and keys.HEX64.fullmatch(link["keys"]))
     if not ok:
         raise keys.Refused("bad roster link")
     for e in link["entries"]:

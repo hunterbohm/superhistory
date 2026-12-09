@@ -50,7 +50,7 @@ class ItemsReadOverSshTest(unittest.TestCase):
         sid = ssh_item(a, "remote.md", "first")
         a.sync()
         b.sync()
-        self.assertTrue(b.client.compact(force=True))
+        self.assertTrue(b.client.compact())
         self.assertLess(state.get(a.db, "cursor", 0), self.world.fake.group(EMAIL).snapshot[1], "a reads the snapshot")
 
         ssh_item(a, "remote.md", "second, not sent yet")

@@ -39,7 +39,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from kb import ai, mask
 from kb.config import Secret
-from kb.sources import SPACE, Gone, Item, Progress, SourceType
+from kb.sources import SPACE, Gone, Item, Progress, SourceType, iso
 
 # UIDs are 32-bit, so a mark of UIDVALIDITY * 2**32 + UID keeps both and still compares in order.
 UID_SPAN = 2 ** 32
@@ -479,10 +479,6 @@ def _fetch_bodies(conn, uids):
     return {uid: literal for uid, _, literal in _fetch(conn, uids, "(UID BODY.PEEK[])") if literal}
 
 
-def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _text(part):
     if part is None:
         return ""
@@ -600,7 +596,7 @@ def render_thread(account, thread_id, messages, mark=0):
         head = {key: _header(msg, key) for key in ("from", "to", "cc")}
         lines = [f"From: {head['from']}"]
         lines += [f"{label}: {head[key]}" for label, key in (("To", "to"), ("Cc", "cc")) if head[key]]
-        lines.append(f"Date: {_iso(epoch)}")
+        lines.append(f"Date: {iso(epoch)}")
         text = "\n".join([body, *(f"[attachment: {n}]" for n in names)]).strip()
         blocks.append("\n".join(lines) + "\n\n" + text)
         for _, addr in getaddresses(list(head.values())):
@@ -612,7 +608,7 @@ def render_thread(account, thread_id, messages, mark=0):
     meta = {"account": account, "participants": people[:30], "labels": labels_seen}
     if str(thread_id).isdigit():
         meta["url"] = f"https://mail.google.com/mail/u/?authuser={quote(account)}#all/{int(thread_id):x}"
-    return Item(thread_id, _iso(last), PREFIX.sub("", subject).strip() or "(no subject)", "\n\n---\n\n".join(blocks),
+    return Item(thread_id, iso(last), PREFIX.sub("", subject).strip() or "(no subject)", "\n\n---\n\n".join(blocks),
                 meta, mark)
 
 

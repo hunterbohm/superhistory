@@ -65,7 +65,7 @@ class SecretIdTest(unittest.TestCase):
         with mock.patch.object(records, "holds_secret", lambda *texts: False), \
                 mock.patch.object(records, "_kb_refuses", lambda *args: False):  # as an older client would
             a.sync()
-            self.assertTrue(a.client.compact(force=True))
+            self.assertTrue(a.client.compact())
         b = self.world.computer("computer 2")
         report = self.world.pair(a, b)
         self.assertEqual(report.skipped, 1)

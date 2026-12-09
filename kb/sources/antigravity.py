@@ -18,6 +18,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Tuple
 from urllib.parse import unquote, urlparse
 
@@ -111,7 +112,7 @@ def _load_summaries(app_dir):
         return {}
     found = {}
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)) as db:
+        with contextlib.closing(sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as db:
             rows = db.execute(
                 "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth "
                 "FROM conversation_summaries"

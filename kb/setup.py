@@ -305,10 +305,5 @@ def run(paths, ask, secret, home=None, platform=None, which=shutil.which):
 
 def _save_secret(paths, filename, value):
     folder = paths.keys_dir
-    os.makedirs(folder, exist_ok=True)
-    os.chmod(folder, 0o700)
-    fd = os.open(folder / filename, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        os.fchmod(fh.fileno(), 0o600)
-        fh.write(value + "\n")
+    paths.save_key(filename, value)
     print(f"Saved {filename} in {folder}.")
