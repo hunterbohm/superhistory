@@ -5,7 +5,7 @@
 #   sh install.sh --from /path/to/a/checkout
 #   curl -fsSL https://github.com/hunterbohm/superhistory/releases/latest/download/install.sh | sh
 #   gh release download v0.1.0 --repo github.com/hunterbohm/superhistory --pattern install.sh --output - \
-#     | sh -s -- --tag v0.1.0                     (while the repo is private: someone invited to it, signed in to gh)
+#     | sh -s -- --tag v0.1.0                     (through GitHub's gh, signed in with your own account)
 #
 # With no --from it downloads the release's archive, the latest or the one --tag names, and checks it against the
 # SHA256SUMS file next to it. If that download fails and GitHub's gh is installed, it asks gh for the same two files,
@@ -20,8 +20,13 @@ TAG=""
 TAGGED=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --from) SRC="$2"; shift 2 ;;
-    --from=*) SRC="${1#--from=}"; shift ;;
+    --from)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "install.sh: --from takes the folder of a superhistory checkout" >&2; exit 2; }
+      SRC="$2"; shift 2 ;;
+    --from=*)
+      SRC="${1#--from=}"
+      [ -n "$SRC" ] || { echo "install.sh: --from takes the folder of a superhistory checkout" >&2; exit 2; }
+      shift ;;
     --tag)
       [ $# -ge 2 ] || { echo "install.sh: --tag takes a release tag, such as v0.1.0" >&2; exit 2; }
       TAG="$2"; TAGGED=1; shift 2 ;;
@@ -75,15 +80,15 @@ if [ -z "$SRC" ]; then
     if ! gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern "$NAME" --pattern SHA256SUMS --dir "$WORK/gh" ||
       [ ! -f "$WORK/gh/$NAME" ] || [ ! -f "$WORK/gh/SHA256SUMS" ]
     then
-      echo "install.sh: gh could not download it either. If you were invited to $REPO, accept the invitation," \
-        "run gh auth login with that GitHub account, and run this again. Nothing was installed." >&2
+      echo "install.sh: gh could not download it either. Check your network, run gh auth login, and run this again." \
+        "Nothing was installed." >&2
       exit 1
     fi
     mv "$WORK/gh/$NAME" "$WORK/archive"
     mv "$WORK/gh/SHA256SUMS" "$WORK/SHA256SUMS"
   else
-    echo "install.sh: the download failed. If $REPO is private and you were invited to it, install GitHub's gh" \
-      "(https://cli.github.com), run gh auth login with that GitHub account, and run this again." \
+    echo "install.sh: the download failed. Check your network and run this again, or install GitHub's gh" \
+      "(https://cli.github.com) and run gh auth login, and this asks gh for the same files." \
       "Nothing was installed." >&2
     exit 1
   fi
