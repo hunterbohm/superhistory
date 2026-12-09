@@ -12,9 +12,9 @@ How the split is made:
   setUp, or a function, method, class or constant it names does. A class's timed tests are a unit apart from its
   others. Timed units run one after another in a process of their own, after the rest, so no other test competes for
   the CPU while they are timed. The rest are shared among the workers.
-- The units go to shards heaviest first, each to the shard with the least work so far: an untimed unit adds its
-  weight divided by the workers, a timed one its whole weight. Ties go to the lower shard, so the split is the same
-  on every machine.
+- The units go to shards heaviest first, each to the shard with the least work so far: first the timed units, by
+  their weight, then the untimed ones, each adding its weight divided by the workers. Ties go to the lower shard, so
+  the split is the same on every machine.
 
 A shard fails if any of its processes fails, or if the tests its processes ran are not the tests it was given.
 """
@@ -110,7 +110,8 @@ def _chain(cls):
 def _reads_clock(roots, chain):
     """Whether any of roots, (module, qualified name) pairs, or anything they name reads a clock. A name is looked up
     on the test's classes (chain), in the module that names it, as a function or class it imports from the tests
-    package, and as `module.name` for a module of the tests package it imports."""
+    package, and as `module.name` for a module of the tests package it imports. Of another test class, only what is
+    used (`OtherTest.helper`) counts, not the whole class with its own timed tests."""
     seen, todo = set(), list(roots)
     while todo:
         module_name, qualname = node = todo.pop()
@@ -127,9 +128,11 @@ def _reads_clock(roots, chain):
             for owner, cq in chain:
                 if f"{cq}.{name}" in _definitions(owner):
                     todo.append((owner, f"{cq}.{name}"))
+            other = getattr(module, name, None)
+            if _test_class(other):
+                continue  # only what is used of another test class counts, below, not its timed tests
             if name in _definitions(module_name):
                 todo.append((module_name, name))
-            other = getattr(module, name, None)
             if (callable(other) and _ours(getattr(other, "__module__", None)) and other.__module__ != module_name
                     and hasattr(other, "__qualname__")):
                 todo.append((other.__module__, other.__qualname__))
@@ -137,7 +140,13 @@ def _reads_clock(roots, chain):
             other = getattr(module, name, None)
             if isinstance(other, types.ModuleType) and _ours(other.__name__):
                 todo.append((other.__name__, attribute))
+            elif _test_class(other):
+                todo += [(m, f"{cq}.{attribute}") for m, cq in _chain(other)]
     return False
+
+
+def _test_class(obj):
+    return isinstance(obj, type) and issubclass(obj, unittest.TestCase) and _ours(obj.__module__)
 
 
 FIXTURES = ("setUp", "tearDown", "setUpClass", "tearDownClass")
@@ -225,19 +234,23 @@ def units(tests, timings):
     return out
 
 
-def _lpt(items, bins, cost):
+def _lpt(items, bins, cost, loads=None):
     """Heaviest first, each to the bin with the least so far; ties go to the lower bin and the earlier unit."""
-    loads, out = [0.0] * bins, [[] for _ in range(bins)]
+    loads, out = list(loads or [0.0] * bins), [[] for _ in range(bins)]
     for item in sorted(items, key=lambda u: (-cost(u), u.index)):
         i = min(range(bins), key=lambda b: (loads[b], b))
         loads[i] += cost(item)
         out[i].append(item)
-    return out
+    return out, loads
 
 
 def partition(all_units, shards, workers):
-    """Each shard's units."""
-    return _lpt(all_units, shards, lambda u: u.cost(workers))
+    """Each shard's units: the timed ones spread evenly first, then the rest around them. How much faster several
+    workers are than one depends on the runner's CPU, so the timed time each shard spends alone is kept about the same
+    and only the untimed share leans on the guess that W workers are W times as fast."""
+    timed_by_shard, loads = _lpt([u for u in all_units if u.timed], shards, lambda u: u.seconds)
+    rest, _ = _lpt([u for u in all_units if not u.timed], shards, lambda u: u.seconds / workers, loads)
+    return [a + b for a, b in zip(timed_by_shard, rest)]
 
 
 def _names(some_units):
@@ -248,7 +261,7 @@ def _names(some_units):
 def plan(shard_units, workers):
     """(each worker's test names, the timed test names) for one shard. No worker is given no tests."""
     untimed = [u for u in shard_units if not u.timed]
-    groups = [g for g in _lpt(untimed, workers, lambda u: u.seconds) if g]
+    groups = [g for g in _lpt(untimed, workers, lambda u: u.seconds)[0] if g]
     return [_names(g) for g in groups], _names([u for u in shard_units if u.timed])
 
 
@@ -323,7 +336,7 @@ def show(shards, workers):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m tests.run", description=__doc__.split("\n")[0])
     parser.add_argument("--shard", type=_shard, default=(1, 1), help="i/N: run the i-th of N shards (default 1/1)")
-    parser.add_argument("--workers", type=int, default=2, help="processes at once for the untimed tests (default 2)")
+    parser.add_argument("--workers", type=int, default=4, help="processes at once for the untimed tests (default 4)")
     parser.add_argument("--list", action="store_true", help="print the split, for every shard, and run nothing")
     parser.add_argument("--timings-from", nargs="+", metavar="LOG",
                         help="remake tests/timings.json from `unittest --durations 0` logs, and run nothing")

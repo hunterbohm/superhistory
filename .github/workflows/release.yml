@@ -63,8 +63,8 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends age \
             || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends age; }
       - run: python -m pip install --quiet .
-      - run: grep -m1 "model name" /proc/cpuinfo; python -m tests.speed
-      - run: python -m tests.run --shard ${{ matrix.shard }}/8 --workers 2
+      - run: grep -m1 "model name" /proc/cpuinfo; lscpu | grep -E "^(Thread|Core)"; python -m tests.speed
+      - run: python -m tests.run --shard ${{ matrix.shard }}/8 --workers 4
 
   release:
     # Builds the assets from the tag, installs from them once, and creates the release. This step is what a tag gates.
