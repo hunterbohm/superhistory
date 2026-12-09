@@ -48,9 +48,10 @@ def turns_before(transcript_path, prompt):
     turns = []
     for line in lines:
         try:
-            found = _turn(json.loads(line))
+            entry = json.loads(line)
         except ValueError:
             continue
+        found = _turn(entry) if isinstance(entry, dict) else None
         if found and turns and turns[-1][0] == found[0]:
             turns[-1] = (found[0], turns[-1][1] + "\n" + found[1])
         elif found:

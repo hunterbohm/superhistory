@@ -9,6 +9,7 @@ from unittest import mock
 from kb import agents, check
 from kb.agents import Change, _turns
 from kb.ai.cli import NESTED_ENV
+from kb.paths import Paths
 
 CLAUDE_TOOL = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
                                                             "input": {}}], "stop_reason": "tool_use"}}
@@ -96,16 +97,19 @@ class RunTest(unittest.TestCase):
             in_background=lambda home: self.background))
         load.start()
         self.addCleanup(load.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.paths = Paths.under(tmp.name)
 
     def run_hook(self, stdin, name="claude-code"):
-        return agents.run("paths", "config", name, stdin)
+        return agents.run(self.paths, "config", name, stdin)
 
     def test_records_come_back_in_the_form_the_agent_reads(self):
         out = self.run_hook(json.dumps({"prompt": "what did she say", "session_id": "s1"}))
         self.assertEqual(json.loads(out), {"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit", "additionalContext": "RECORDS"}})
         paths, config, request, session = self.answer.call_args[0]
-        self.assertEqual((paths, config, session), ("paths", "config", "s1"))
+        self.assertEqual((paths, config, session), (self.paths, "config", "s1"))
         self.assertEqual(json.loads(request), {"message": "what did she say", "before": []})
 
     def deliver(self, written_during_check, later=None, prompt_before=None):
@@ -262,6 +266,15 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(self.run_hook(stdin), "")
         self.assertEqual(self.run_hook(json.dumps({"prompt": "p"}), name="no-such-agent"), "")
         self.answer.assert_not_called()
+
+    def test_an_error_it_drops_leaves_its_type_in_the_check_log_and_none_of_the_input(self):
+        self.assertEqual(self.run_hook("not json about my-secret-plan"), "")
+        with open(self.paths.log("check"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual({k: v for k, v in json.loads(lines[0]).items() if k != "ts"},
+                         {"hook": "claude-code", "error": "JSONDecodeError"})
+        self.assertNotIn("my-secret-plan", lines[0])
 
     def test_a_request_that_stays_out_never_reaches_the_check(self):
         agent = agents.load("claude-code")._replace(request=lambda event: None)
@@ -461,6 +474,12 @@ class TurnsTest(TempDir):
         raw = json.dumps(self.claude("user", "one\u2028two\x85three"), ensure_ascii=False)  # as JavaScript writes it
         path = self.transcript([raw, self.claude("assistant", "answer")])
         self.assertEqual(_turns.turns_before(path, "next")[0], {"role": "user", "text": "one\u2028two\x85three"})
+
+    def test_a_line_that_is_json_but_not_an_object_is_skipped(self):
+        path = self.transcript([self.claude("user", "first"), "[1, 2]", "42", '"text"', "null",
+                                self.claude("assistant", "answer")])
+        self.assertEqual(_turns.turns_before(path, "next"), [{"role": "user", "text": "first"},
+                                                            {"role": "assistant", "text": "answer"}])
 
     def test_a_different_last_user_turn_is_kept(self):
         path = self.transcript([self.claude("assistant", "answer"), self.claude("user", "something else")])
