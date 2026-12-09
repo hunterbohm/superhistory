@@ -108,8 +108,15 @@ class Equal(unittest.TestCase):
             self.assertEqual(mask_with_origin(text), whole[1])
         return whole[0]
 
-    def test_a_secret_cut_at_each_character_masks_as_whole(self):
-        for n, secret in enumerate(CASES):
+    # The cases in two slices, so CI can run them at once.
+    def test_a_secret_cut_at_each_character_masks_as_whole_slice_1(self):
+        self.check_cuts(0)
+
+    def test_a_secret_cut_at_each_character_masks_as_whole_slice_2(self):
+        self.check_cuts(1)
+
+    def check_cuts(self, k):
+        for n, secret in list(enumerate(CASES))[k::2]:
             left = filler(1600, n) + "\n"
             text = left + secret + "\n" + filler(1600, n + 50)
             whole = masking._mask_whole(text), masking._mask_with_origin_whole(text)

@@ -723,6 +723,9 @@ model call on judging, not on vectors.
 python3 -m unittest discover -s tests -t .
 ```
 
+CI runs the same tests in eight balanced shards on each Python: `python -m tests.run --shard 3/8` runs the third, and
+`--list` shows the split (`tests/run.py`).
+
 The tests use temp folders only. `SUPERHISTORY_HOME=/some/folder` puts the config, database, logs and cache in one folder.
 `docs/architecture.md` maps the modules.
 

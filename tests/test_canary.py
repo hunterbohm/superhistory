@@ -224,6 +224,10 @@ class CanaryTest(unittest.TestCase):
             self._program(tool, f"#!{sys.executable}\nimport sys\nprint('unit superhistory-ingest {CANARY['schedout']}')\n"
                                 f"sys.stderr.write('note {CANARY['schedout']}\\n')\n"
                                 "sys.exit(1 if {'enable', 'load', 'bootstrap', 'start', '-'} & set(sys.argv[1:]) else 0)\n")
+        # `hooks install` and `uninstall` run `hermes plugins enable` and `disable` when a hermes is on PATH. A real one,
+        # run with this HOME, set itself up in .hermes and was still writing there when the folder was removed (a
+        # machine with Hermes Agent installed failed with "Directory not empty: '.hermes'"), so this one stands in.
+        self._program("hermes", f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
         for kind in ("ghtail", "aitail"):
             # The field name ends up outside the last 400 characters an error keeps; only masking first catches it.
             tail = f"password={CANARY[kind]} " + "." * (400 - len(CANARY[kind]) - 1)
