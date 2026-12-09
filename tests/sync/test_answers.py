@@ -142,6 +142,24 @@ class AnswerShapeTest(unittest.TestCase):
         login.approve(app, "http://127.0.0.1:3000/", lambda uri, code: shown.append((uri, code)), ENROLL, sleep=lambda s: None)
         self.assertEqual(shown, [("http://127.0.0.1:3000/device", "ABCD2345")])
 
+    def test_sign_in_waits_at_least_a_second_and_never_past_its_deadline_whatever_pace_the_app_asks(self):
+        for interval, low, high in ((0, 1, 1), (10 ** 9, 1, 600)):
+            with self.subTest(interval=interval):
+                answers = iter([None, None, "done"])
+
+                class App:
+                    def ask(self, action, token=None):
+                        return {**CODE, "interval": interval}
+
+                    def run(self, device_code, action, proof=None):
+                        return next(answers)
+                slept = []
+                self.assertEqual(login.approve(App(), "http://127.0.0.1:3000/", lambda uri, code: None, ENROLL,
+                                               sleep=slept.append, timeout=600), "done")
+                self.assertEqual(len(slept), 2)
+                for s in slept:
+                    self.assertTrue(low <= s <= high, s)
+
 
 class DeviceCodeTest(unittest.TestCase):
     def test_a_device_code_goes_back_to_the_app_as_it_came(self):

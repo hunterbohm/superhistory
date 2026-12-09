@@ -64,7 +64,8 @@ def approve(app, app_url, show, action, token=None, sleep=time.sleep, timeout=60
             return done
         if time.monotonic() > deadline:
             raise TimeoutError("It was not approved in the browser in time.")
-        sleep(code.get("interval", 5))
+        # The app sets the pace, but 0 would spin and a huge value would sleep past the deadline.
+        sleep(max(1, min(code.get("interval", 5), deadline - time.monotonic())))
 
 
 def login(kb_paths, transport, app_url, relay_url, label=None, show=None, sleep=time.sleep):
