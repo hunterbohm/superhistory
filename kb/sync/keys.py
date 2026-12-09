@@ -22,6 +22,7 @@ AGE_RECIPIENT = re.compile(r"age1[a-z0-9]{58}")
 AGE_IDENTITY = re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{58}")
 SSH_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
 DEVICE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
 BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 WORDS = """amber anchor apple arrow aspen atlas autumn badge bamboo banner barley basin beacon berry birch blanket
@@ -59,6 +60,11 @@ INSTALL = {"ssh-keygen": "Install OpenSSH's client: macOS has it, and on Debian 
 # The namespace a computer signs its renewal under, so no signature made for git or anything else passes as one. The app
 # checks the same string (RENEW_NAMESPACE in its sshsig.ts), which spells the product's name, so a rename changes both.
 RENEW_NAMESPACE = f"{COMMAND}-renew@v1"
+
+
+def is_count(x, low=0):
+    """Whether a value read off the wire is an int, not a bool, and at least `low`."""
+    return isinstance(x, int) and not isinstance(x, bool) and x >= low
 
 
 def _run(args, data=b""):

@@ -5,7 +5,6 @@ plaintext = magic | u32 length | field | ... | u32 signature length | signature 
 import dataclasses
 import hashlib
 import json
-import re
 import struct
 import zlib
 
@@ -20,7 +19,6 @@ NS_ENVELOPE = f"{keys.WIRE_NAME}-sync-envelope"
 MAX_RECORDS = 256 << 20
 HEADER_KEYS = {"epoch", "author", "dseq", "prev", "roster_version", "roster_hash", "snapshot"}
 SNAPSHOT_KEYS = {"id", "through", "part", "parts", "heads"}
-_HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 def bucket(n):
@@ -98,23 +96,19 @@ def seal(plain, recipient):
     return keys.seal([recipient], pad(plain, bucket))
 
 
-def _int(x, low):
-    return isinstance(x, int) and not isinstance(x, bool) and x >= low
-
-
 def _check_header(h):
     if not isinstance(h, dict) or set(h) != HEADER_KEYS:
         raise keys.Refused("bad pack header")
-    ok = (_int(h["epoch"], 1) and isinstance(h["author"], str) and keys.DEVICE_ID.fullmatch(h["author"])
-          and _int(h["roster_version"], 1) and isinstance(h["roster_hash"], str) and _HEX64.fullmatch(h["roster_hash"]))
+    ok = (keys.is_count(h["epoch"], 1) and isinstance(h["author"], str) and keys.DEVICE_ID.fullmatch(h["author"])
+          and keys.is_count(h["roster_version"], 1) and isinstance(h["roster_hash"], str) and keys.HEX64.fullmatch(h["roster_hash"]))
     snap = h["snapshot"]
     if snap is None:
-        ok = ok and _int(h["dseq"], 1) and isinstance(h["prev"], str) and (h["prev"] == "" or _HEX64.fullmatch(h["prev"]))
+        ok = ok and keys.is_count(h["dseq"], 1) and isinstance(h["prev"], str) and (h["prev"] == "" or keys.HEX64.fullmatch(h["prev"]))
     else:
         ok = (ok and h["dseq"] is None and h["prev"] is None and isinstance(snap, dict) and set(snap) == SNAPSHOT_KEYS
-              and isinstance(snap["id"], str) and _int(snap["through"], 0) and _int(snap["parts"], 1)
-              and _int(snap["part"], 0) and snap["part"] < snap["parts"] and isinstance(snap["heads"], dict)
-              and all(keys.DEVICE_ID.fullmatch(a) and isinstance(v, list) and len(v) == 2 and _int(v[0], 0)
+              and isinstance(snap["id"], str) and keys.is_count(snap["through"]) and keys.is_count(snap["parts"], 1)
+              and keys.is_count(snap["part"]) and snap["part"] < snap["parts"] and isinstance(snap["heads"], dict)
+              and all(keys.DEVICE_ID.fullmatch(a) and isinstance(v, list) and len(v) == 2 and keys.is_count(v[0])
                       and isinstance(v[1], str) for a, v in snap["heads"].items()))
     if not ok:
         raise keys.Refused("bad pack header")
