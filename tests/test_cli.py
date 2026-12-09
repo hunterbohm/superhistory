@@ -1065,6 +1065,24 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(os.stat(key).st_mode & 0o777, 0o600)
         self.assertIn(f'refresh_token = "file:{key}"', out)
 
+    def test_signing_in_again_tightens_a_token_file_and_folder_that_others_could_read(self):
+        from kb.sources import gmail
+        self.write_config('auth = "oauth"\nclient_id = "id-1.apps.example.com"\nclient_secret = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')
+        folder = os.path.join(self.home, "keys")
+        key = os.path.join(folder, "mail.refresh-token")
+        os.makedirs(folder)
+        with open(key, "w") as fh:
+            fh.write("old-token\n")
+        os.chmod(key, 0o644)
+        os.chmod(folder, 0o755)
+        with mock.patch.object(gmail, "oauth_login", lambda cid, secret: "token-456"):
+            code, _, _ = self.run_cli("login", "mail")
+        self.assertEqual(code, 0)
+        with open(key) as fh:
+            self.assertEqual(fh.read(), "token-456\n")
+        self.assertEqual(os.stat(key).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+
     def test_login_refuses_a_source_that_does_not_use_oauth(self):
         self.write_config('password = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')
         code, _, err = self.run_cli("login", "mail")

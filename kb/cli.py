@@ -311,11 +311,7 @@ def cmd_login(paths, config, args):
         token = gmail.oauth_login(client_id, secret.reveal())
     else:
         token = gmail.oauth_login(client_id, secret.reveal(), scope=scope)
-    os.makedirs(paths.keys_dir, mode=0o700, exist_ok=True)
-    key_file = paths.keys_dir / f"{args.source}.refresh-token"
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(token + "\n")
+    key_file = paths.save_key(f"{args.source}.refresh-token", token)
     print(f"Signed in. Saved the refresh token to {key_file}, readable only by you.")
     if source.type_name == "plugin":
         if source.options.secrets.get("refresh_token") != config_mod.Secret(f"file:{key_file}"):
