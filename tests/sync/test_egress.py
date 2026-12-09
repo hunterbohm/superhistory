@@ -200,10 +200,12 @@ class EgressTest(unittest.TestCase):
             client.close()
 
     # The fixed seeds and one fresh seed, each named in any failure, so it can be run again. One test for each seed, so
-    # CI can run them at once; EGRESS_SEED=<seed> runs that seed alone, in the fresh seed's test.
+    # CI can run them at once; EGRESS_SEED=<seed> runs that seed alone: in its own test if it is a fixed seed, else in
+    # the fresh seed's test.
     def check_seed(self, seed):
-        if os.environ.get("EGRESS_SEED"):
-            self.skipTest("EGRESS_SEED picks the one seed, which the fresh seed's test runs")
+        chosen = os.environ.get("EGRESS_SEED")
+        if chosen and int(chosen) != seed:
+            self.skipTest(f"EGRESS_SEED={chosen} picks another seed")
         self.check_seeds([seed])
 
     def check_seeds(self, seeds):
@@ -232,6 +234,8 @@ class EgressTest(unittest.TestCase):
 
     def test_no_canary_leaves_through_any_outbound_path_or_reaches_the_terminal_fresh_seed(self):
         chosen = os.environ.get("EGRESS_SEED")
+        if chosen and int(chosen) in SEEDS:
+            self.skipTest(f"EGRESS_SEED={chosen} is a fixed seed, which its own test runs")
         self.check_seeds([int(chosen) if chosen else secrets.randbelow(1 << 32)])
 
     def test_each_fixed_seed_has_a_test_of_its_own(self):

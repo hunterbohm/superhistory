@@ -34,7 +34,7 @@ TIMINGS = os.path.join(ROOT, "tests", "timings.json")
 DEFAULT_SECONDS = 1.0  # a test timings.json does not know yet
 SPLIT_CLASS = 60.0  # a class heavier than this is scheduled test by test
 # What marks code that times itself: a CPU or wall clock read, or a cap scaled by this machine's speed (tests/speed.py).
-CLOCK = re.compile(r"process_time|perf_counter|monotonic\(|scaled\(")
+CLOCK = re.compile(r"process_time|perf_counter|monotonic\(|time\.time\(|scaled\(")
 NAME = re.compile(r"[A-Za-z_]\w*")
 ATTRIBUTE = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)")
 
