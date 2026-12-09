@@ -581,7 +581,20 @@ class SearchTest(TempDB):
                 with self.subTest(top=top), mock.patch.object(search, "TOP_ROWS", top):
                     self.assertEqual([h["id"] for h in search.search(self.db, "zebra")], full)
 
-class SupersedeMarkTest(TempDB):
+class MainStoreCase(TempDB):
+    def main_store(self):
+        """A store main wrote: each mark is the replacing row's id in docs.superseded_by, and there is no supersedes
+        table."""
+        self.add("old", "gecko first", title="old")
+        self.add("new", "gecko second", title="new")
+        self.db.execute("DROP TABLE supersedes")
+        self.db.execute("ALTER TABLE docs ADD COLUMN superseded_by INTEGER")
+        self.db.execute("UPDATE docs SET superseded_by=(SELECT id FROM docs WHERE source_id='new') WHERE source_id='old'")
+        self.db.commit()
+        self.db.close()
+
+
+class SupersedeMarkTest(MainStoreCase):
     SECRET = "sk-ant-api03-" + "Q" * 40  # made up
 
     def older_row(self, sid):
@@ -671,17 +684,6 @@ class SupersedeMarkTest(TempDB):
             self.assertEqual(db.execute("SELECT count(*) FROM supersedes").fetchone()[0], n)
         self.assertLess(took[800], 8 * max(took[200], 0.02))
 
-    def main_store(self):
-        """A store main wrote: each mark is the replacing row's id in docs.superseded_by, and there is no supersedes
-        table."""
-        self.add("old", "gecko first", title="old")
-        self.add("new", "gecko second", title="new")
-        self.db.execute("DROP TABLE supersedes")
-        self.db.execute("ALTER TABLE docs ADD COLUMN superseded_by INTEGER")
-        self.db.execute("UPDATE docs SET superseded_by=(SELECT id FROM docs WHERE source_id='new') WHERE source_id='old'")
-        self.db.commit()
-        self.db.close()
-
     def test_a_mark_main_kept_to_a_row_since_gone_still_marks_its_item(self):
         # Main points a mark at the replacing row's id, which an ingest that refreshes that item deletes.
         self.main_store()
@@ -711,7 +713,7 @@ class SupersedeMarkTest(TempDB):
             self.assertIsNone(store.superseded_by(db, "s", "old"), "and the mark is moved once")
 
 
-class MarkMoveFailureTest(SupersedeMarkTest):
+class MarkMoveFailureTest(MainStoreCase):
     def test_a_move_that_fails_partway_leaves_the_store_as_it_was_and_a_second_move_does_nothing(self):
         self.main_store()
         raw = sqlite3.connect(self.path)
