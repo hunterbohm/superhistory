@@ -304,6 +304,5 @@ def run(paths, ask, secret, home=None, platform=None, which=shutil.which):
 
 
 def _save_secret(paths, filename, value):
-    folder = paths.keys_dir
     paths.save_key(filename, value)
-    print(f"Saved {filename} in {folder}.")
+    print("Saved credential in the keys directory.")

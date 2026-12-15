@@ -190,8 +190,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, data, head)
             if parts[:1] == ["static"] and len(parts) == 2:
                 ext = os.path.splitext(parts[1])[1]
-                if ext in TYPES and parts[1] in os.listdir(STATIC):
-                    with open(os.path.join(STATIC, parts[1]), "rb") as fh:
+                asset = next((entry for entry in pathlib.Path(STATIC).iterdir()
+                              if entry.name == parts[1] and not entry.is_symlink() and entry.is_file()), None)
+                if ext in TYPES and asset is not None:
+                    with asset.open("rb") as fh:
                         return self._send(200, fh.read(), TYPES[ext], head)
                 return self._send(404, b"Not found", "text/plain; charset=utf-8", head)
             if not parts or parts[0] in PAGES:
