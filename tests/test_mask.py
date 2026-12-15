@@ -7358,7 +7358,7 @@ class InvisibleTest(unittest.TestCase):
 
     def readable(self, text):
         import re
-        return re.sub("[\x00-\x08\x0e-\x1b\u00ad\u200b-\u200d\u2060\ufeff]", "", text)
+        return re.sub(r"[\x00-\x08\x0e-\x1b\u00ad\u200b-\u200d\u2060\ufeff]", "", text)
 
     def assert_masked(self, secret, text):
         masked = mask(text)
