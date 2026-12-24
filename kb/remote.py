@@ -55,6 +55,10 @@ class HostAway(RuntimeError):
     """ssh could not reach the computer."""
 
 
+class InterruptedRead(HostAway):
+    """The computer went away after it started sending data."""
+
+
 @functools.lru_cache(maxsize=1)
 def package_sources():
     root = pathlib.Path(kb.__file__).parent
@@ -167,7 +171,10 @@ class SshReader:
             except OSError as exc:
                 raise RuntimeError(mask(f"ssh did not start: {exc}")) from None
             try:
-                yield from proc.stdout
+                received = False
+                for line in proc.stdout:
+                    received = True
+                    yield line
             except BaseException:
                 proc.kill()
                 proc.wait()
@@ -179,4 +186,6 @@ class SshReader:
                 stderr = mask(err.read().decode(errors="replace"))[-STDERR_TAIL:]
                 away = proc.returncode == 255 and OFF_NETWORK.search(stderr)
                 failed = mask(f"ssh {self.host.name} exited {proc.returncode}: {stderr}")
+                if away and received:
+                    raise InterruptedRead(failed)
                 raise (HostAway if away else RuntimeError)(failed)
