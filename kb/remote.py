@@ -27,7 +27,7 @@ OFF_NETWORK = re.compile(r"Operation timed out|Connection timed out|No route to 
 KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 STDERR_TAIL = 600
 # SSH can exit 0 after a partial list. A non-JSON line cannot be mistaken for an event or an id.
-END = "#superhistory-end\n"
+END = f"#{COMMAND}-end\n"
 BOOTSTRAP = """
 import importlib.abc, importlib.util, sys
 
