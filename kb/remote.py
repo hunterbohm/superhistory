@@ -26,8 +26,7 @@ OFF_NETWORK = re.compile(r"Operation timed out|Connection timed out|No route to 
 # its ssh exits and the connection closes instead of waiting for TCP to give up hours later.
 KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 STDERR_TAIL = 600
-# The last line of a whole answer, and no JSON: a link can end between two lines and ssh still exit 0, so an answer
-# without it is cut short.
+# SSH can exit 0 after a partial list. A non-JSON line cannot be mistaken for an event or an id.
 END = "#superhistory-end\n"
 BOOTSTRAP = """
 import importlib.abc, importlib.util, sys
@@ -177,7 +176,6 @@ class SshReader:
             line = ""
             try:
                 for line in proc.stdout:
-                    # A line cut off in the middle is no event; what ssh says below tells why.
                     if line != END and line.endswith("\n"):
                         yield line
             except BaseException:

@@ -6605,9 +6605,7 @@ class _MemoFile:
     file confirms no guess at a secret to one without the key. It is read only where the texts masked are in files on
     this computer already (memo()). Entries not used for MEMO_DAYS go.
 
-    Each statement commits by itself: a reader on another computer prints between them, and one whose pipe is stalled
-    must not hold the file from the next. A file another process holds anyway costs one wait of BUSY_MS; from then on
-    what it keeps from us is skipped, and the text masked as if the file did not have it."""
+    SQLite autocommit releases each write lock before a remote reader can block on stdout."""
     BUSY_MS = 2000
 
     def __init__(self, path):
@@ -6621,19 +6619,16 @@ class _MemoFile:
         if fresh:
             os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._error = sqlite3.OperationalError
-        # Used only under _Memo.lock.
         self.db = sqlite3.connect(path, timeout=self.BUSY_MS / 1000, isolation_level=None, check_same_thread=False)
-        self._run("PRAGMA journal_mode=WAL")  # a commit here appends, with no wait for the disk
-        self._run("PRAGMA synchronous=NORMAL")
-        self._run("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL)")
-        # False where another process keeps even reads out: this run then keeps results in this process alone.
-        self.ready = self._run("SELECT 1 FROM sqlite_master WHERE name='memo'") is not None
+        self._try_sql("PRAGMA journal_mode=WAL")
+        self._try_sql("PRAGMA synchronous=NORMAL")
+        self._try_sql("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL)")
+        self.ready = self._try_sql("SELECT 1 FROM sqlite_master WHERE name='memo'") is not None
         self.today = int(__import__("time").time() // 86400)
         if self.ready:
-            self._run("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
+            self._try_sql("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
 
-    def _run(self, sql, args=()):
-        """The statement's first row, or None: no row, or another process holds the file."""
+    def _try_sql(self, sql, args=()):
         try:
             return self.db.execute(sql, args).fetchone()
         except self._error as exc:
@@ -6646,11 +6641,11 @@ class _MemoFile:
         return self._hmac.new(self.secret, key, "sha256").digest()
 
     def get(self, key, text):
-        row = self._run("SELECT value, used FROM memo WHERE key=?", (self._key(key),))
+        row = self._try_sql("SELECT value, used FROM memo WHERE key=?", (self._key(key),))
         if row is None:
             return None
         if row[1] != self.today:
-            self._run("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
+            self._try_sql("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
         value = json.loads(__import__("zlib").decompress(row[0]).decode("utf-8", "surrogatepass"))
         if isinstance(value, str):
             return value
@@ -6672,7 +6667,7 @@ class _MemoFile:
                     runs.append([c if c >= 0 else -1, 1])
             value = [result, runs, still]
         blob = __import__("zlib").compress(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass"))
-        self._run("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
+        self._try_sql("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
 
     def close(self):
         self.db.close()
