@@ -230,11 +230,13 @@ class RemoteTest(unittest.TestCase):
         self.assertIn(b"hello", out.stdout)
         self.assertNotIn(b"synthetic-testing-only", out.stdout + out.stderr)
 
-    def test_a_link_that_dies_during_a_read_counts_as_asleep_and_keeps_nothing_half_read(self):
+    def test_a_link_that_dies_during_a_read_reports_failure_and_marks_the_host_away(self):
         self.note("a.md", "one")
         self.note("b.md", "two")
         failures = ingest.run(self.db, self.config(("stalls",)), LOG, with_summaries=False)
-        self.assertEqual(failures, 0)
+        self.assertEqual(failures, 1)
+        self.assertIn("notes@stalls", dict(store.failing(self.db)))
+        self.assertIsNone(ingest.load_mark(self.db, "notes", "stalls"))
         self.assertEqual([host for host, _ in store.away(self.db)], ["stalls"])
         self.assertEqual(self.stored_ids(), [])
 
