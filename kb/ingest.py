@@ -11,7 +11,7 @@ import time
 
 from kb import ai, decisions, ids, mask as mask_module, store, summarize
 from kb.mask import holds_secret, id_names, mask, masked_log, secret_in_id
-from kb.remote import HostAway, SshReader
+from kb.remote import HostAway, InterruptedRead, SshReader
 from kb.sources import Excludes, Gone, Item, Progress, Run
 
 COMMIT_EVERY = 200
@@ -175,13 +175,15 @@ def run(db, config, log, only=(), with_summaries=True, model_factory=None, memo=
                         run_unit(db, source, host, local, log, ids.prefix(config.owner))
                     else:
                         run_unit(db, source, host, remote[host], log, ids.prefix(config.owner, host))
-            except HostAway:
-                db.rollback()
-                away.add(host)
-                store.record_away(db, host)
-                db.commit()
-                log.info("%s is unreachable, probably asleep; its sources wait until it is back", host)
             except Exception as exc:
+                if isinstance(exc, HostAway):
+                    db.rollback()
+                    away.add(host)
+                    store.record_away(db, host)
+                    db.commit()
+                    if not isinstance(exc, InterruptedRead):
+                        log.info("%s is unreachable, probably asleep; its sources wait until it is back", host)
+                        continue
                 log.exception("%s failed", unit)
                 store.record_failure(db, unit, exc)
                 failures += 1

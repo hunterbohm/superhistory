@@ -1,9 +1,13 @@
 import json
 import logging
 import os
+import select
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -32,6 +36,10 @@ if alias == "refused":
     sys.exit(255)
 out = subprocess.run([{python!r}, "-I", "-"], input=program, stdout=subprocess.PIPE, cwd="/")
 listing = b"'verb': 'live_ids'" in program
+if (listing and alias == "short-list") or (not listing and alias in ("short-read", "torn")):
+    first, rest = out.stdout.split(b"\\n", 1)
+    sys.stdout.buffer.write(first + b"\\n" + (rest[:12] if alias == "torn" else b""))
+    sys.exit(0)
 if alias == "stalls" and not listing:
     sys.stdout.buffer.write(out.stdout.splitlines(True)[0])
     sys.stderr.write("Timeout, server stalls.example not responding.\\n")
@@ -157,11 +165,78 @@ class RemoteTest(unittest.TestCase):
             self.assertIn("ServerAliveInterval=15", options)
             self.assertIn("ServerAliveCountMax=4", options)
 
-    def test_a_link_that_dies_during_a_read_counts_as_asleep_and_keeps_nothing_half_read(self):
+    def test_an_incomplete_transfer_cannot_skip_or_prune_notes_on_retry(self):
+        self.note("a.md", "one")
+        self.note("b.md", "two")
+        self.assertEqual(ingest.run(self.db, self.config(), LOG, with_summaries=False), 0)
+        previous = ingest.load_mark(self.db, "notes", "laptop")
+        self.note("c.md", "three")
+        for alias in ("torn", "short-read", "short-list"):
+            with self.subTest(alias):
+                cfg = self.config(aliases={"laptop": alias})
+                self.assertEqual(ingest.run(self.db, cfg, LOG, with_summaries=False), 1)
+                self.assertIn("notes@laptop", dict(store.failing(self.db)))
+                self.assertIn("desk@laptop:a.md", self.stored_ids())
+                self.assertIn("desk@laptop:b.md", self.stored_ids())
+                if alias != "short-list":
+                    self.assertEqual(ingest.load_mark(self.db, "notes", "laptop"), previous)
+        self.assertEqual(ingest.run(self.db, self.config(), LOG, with_summaries=False), 0)
+        self.assertEqual(self.stored_ids(), ["desk@laptop:a.md", "desk@laptop:b.md", "desk@laptop:c.md"])
+        self.assertNotIn("notes@laptop", dict(store.failing(self.db)))
+
+    def session_program(self, text):
+        record = {"type": "user", "timestamp": "2026-01-01T00:00:00Z",
+                  "message": {"content": text + " password=synthetic-testing-only"}}
+        self.note("project/chat.jsonl", json.dumps(record))
+        return remote.script({"verb": "extract", "type": "claude_code", "since": None, "exclude": [],
+                              "options": {"roots": [self.notes]}})
+
+    def test_a_slow_or_disconnected_reader_leaves_the_memo_writable(self):
+        text = "hello\n" + "🌲" * 24000
+        program = self.session_program(text)
+        command = [sys.executable, "-I", "-"]
+        env = dict(os.environ, SUPERHISTORY_HOME=self.tmp)
+        for disconnect in (False, True):
+            with self.subTest(disconnect), tempfile.TemporaryFile() as script:
+                script.write(program)
+                script.seek(0)
+                with subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      bufsize=0, env=env) as proc:
+                    self.assertTrue(select.select([proc.stdout], [], [], 20)[0])
+                    self.assertEqual(proc.stdout.read(1), b"{")
+                    self.assertIsNone(proc.poll())
+                    path = os.path.join(self.tmp, "cache", "mask-memo.sqlite")
+                    with closing(sqlite3.connect(path, timeout=0)) as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        self.assertGreater(db.execute("SELECT count(*) FROM memo").fetchone()[0], 0)
+                    if disconnect:
+                        proc.stdout.close()
+                        self.assertNotEqual(proc.wait(timeout=10), 0)
+                    else:
+                        rest, _ = proc.communicate(timeout=20)
+                        self.assertEqual(proc.returncode, 0)
+                        self.assertNotIn(b"synthetic-testing-only", rest)
+                        self.assertIn(text, remote.decode(b"{" + rest.splitlines()[0]).content)
+
+    def test_a_locked_memo_still_returns_masked_sessions(self):
+        program = self.session_program("hello " * 200)
+        os.mkdir(os.path.join(self.tmp, "cache"))
+        db = sqlite3.connect(os.path.join(self.tmp, "cache", "mask-memo.sqlite"))
+        self.addCleanup(db.close)
+        db.execute("BEGIN EXCLUSIVE")
+        out = subprocess.run([sys.executable, "-I", "-"], input=program, capture_output=True, timeout=15,
+                             env=dict(os.environ, SUPERHISTORY_HOME=self.tmp))
+        self.assertEqual(out.returncode, 0)
+        self.assertIn(b"hello", out.stdout)
+        self.assertNotIn(b"synthetic-testing-only", out.stdout + out.stderr)
+
+    def test_a_link_that_dies_during_a_read_reports_failure_and_marks_the_host_away(self):
         self.note("a.md", "one")
         self.note("b.md", "two")
         failures = ingest.run(self.db, self.config(("stalls",)), LOG, with_summaries=False)
-        self.assertEqual(failures, 0)
+        self.assertEqual(failures, 1)
+        self.assertIn("notes@stalls", dict(store.failing(self.db)))
+        self.assertIsNone(ingest.load_mark(self.db, "notes", "stalls"))
         self.assertEqual([host for host, _ in store.away(self.db)], ["stalls"])
         self.assertEqual(self.stored_ids(), [])
 

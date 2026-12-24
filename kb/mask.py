@@ -6603,7 +6603,10 @@ class _Memo:
 class _MemoFile:
     """The memo's file: results by a keyed hash of the text (HMAC, with a key of its own in the file beside it), so the
     file confirms no guess at a secret to one without the key. It is read only where the texts masked are in files on
-    this computer already (memo()). Entries not used for MEMO_DAYS go."""
+    this computer already (memo()). Entries not used for MEMO_DAYS go.
+
+    SQLite autocommit releases each write lock before a remote reader can block on stdout."""
+    BUSY_MS = 2000
 
     def __init__(self, path):
         import hmac
@@ -6615,21 +6618,34 @@ class _MemoFile:
         fresh = not os.path.exists(path)
         if fresh:
             os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-        self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)  # used only under _Memo.lock
-        self.db.execute("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT "
-                        "NULL)")
+        self._error = sqlite3.OperationalError
+        self.db = sqlite3.connect(path, timeout=self.BUSY_MS / 1000, isolation_level=None, check_same_thread=False)
+        self._try_sql("PRAGMA journal_mode=WAL")
+        self._try_sql("PRAGMA synchronous=NORMAL")
+        self._try_sql("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL)")
+        self.ready = self._try_sql("SELECT 1 FROM sqlite_master WHERE name='memo'") is not None
         self.today = int(__import__("time").time() // 86400)
-        self.db.execute("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
-        self.db.commit()
+        if self.ready:
+            self._try_sql("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
+
+    def _try_sql(self, sql, args=()):
+        try:
+            return self.db.execute(sql, args).fetchone()
+        except self._error as exc:
+            if "locked" not in str(exc):  # what SQLITE_BUSY says; Python 3.9 gives no code
+                raise
+            self.db.execute("PRAGMA busy_timeout=0")
+            return None
 
     def _key(self, key):
         return self._hmac.new(self.secret, key, "sha256").digest()
 
     def get(self, key, text):
-        row = self.db.execute("SELECT value FROM memo WHERE key=?", (self._key(key),)).fetchone()
+        row = self._try_sql("SELECT value, used FROM memo WHERE key=?", (self._key(key),))
         if row is None:
             return None
-        self.db.execute("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
+        if row[1] != self.today:
+            self._try_sql("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
         value = json.loads(__import__("zlib").decompress(row[0]).decode("utf-8", "surrogatepass"))
         if isinstance(value, str):
             return value
@@ -6651,10 +6667,9 @@ class _MemoFile:
                     runs.append([c if c >= 0 else -1, 1])
             value = [result, runs, still]
         blob = __import__("zlib").compress(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass"))
-        self.db.execute("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
+        self._try_sql("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
 
     def close(self):
-        self.db.commit()
         self.db.close()
 
 
@@ -6691,12 +6706,13 @@ def memo(path):
     if _MEMO.file is not None:
         yield
         return
-    _MEMO.file = _MemoFile(path)
+    file = _MemoFile(path)
+    _MEMO.file = file if file.ready else None
     try:
         yield
     finally:
         with _MEMO.lock:
-            file, _MEMO.file = _MEMO.file, None
+            _MEMO.file = None
             file.close()
 
 
