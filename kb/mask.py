@@ -6603,7 +6603,12 @@ class _Memo:
 class _MemoFile:
     """The memo's file: results by a keyed hash of the text (HMAC, with a key of its own in the file beside it), so the
     file confirms no guess at a secret to one without the key. It is read only where the texts masked are in files on
-    this computer already (memo()). Entries not used for MEMO_DAYS go."""
+    this computer already (memo()). Entries not used for MEMO_DAYS go.
+
+    Each statement commits by itself: a reader on another computer prints between them, and one whose pipe is stalled
+    must not hold the file from the next. A file another process holds anyway costs one wait of BUSY_MS; from then on
+    what it keeps from us is skipped, and the text masked as if the file did not have it."""
+    BUSY_MS = 2000
 
     def __init__(self, path):
         import hmac
@@ -6615,21 +6620,37 @@ class _MemoFile:
         fresh = not os.path.exists(path)
         if fresh:
             os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-        self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)  # used only under _Memo.lock
-        self.db.execute("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT "
-                        "NULL)")
+        self._error = sqlite3.OperationalError
+        # Used only under _Memo.lock.
+        self.db = sqlite3.connect(path, timeout=self.BUSY_MS / 1000, isolation_level=None, check_same_thread=False)
+        self._run("PRAGMA journal_mode=WAL")  # a commit here appends, with no wait for the disk
+        self._run("PRAGMA synchronous=NORMAL")
+        self._run("CREATE TABLE IF NOT EXISTS memo(key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL)")
+        # False where another process keeps even reads out: this run then keeps results in this process alone.
+        self.ready = self._run("SELECT 1 FROM sqlite_master WHERE name='memo'") is not None
         self.today = int(__import__("time").time() // 86400)
-        self.db.execute("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
-        self.db.commit()
+        if self.ready:
+            self._run("DELETE FROM memo WHERE used < ?", (self.today - MEMO_DAYS,))
+
+    def _run(self, sql, args=()):
+        """The statement's first row, or None: no row, or another process holds the file."""
+        try:
+            return self.db.execute(sql, args).fetchone()
+        except self._error as exc:
+            if "locked" not in str(exc):  # what SQLITE_BUSY says; Python 3.9 gives no code
+                raise
+            self.db.execute("PRAGMA busy_timeout=0")
+            return None
 
     def _key(self, key):
         return self._hmac.new(self.secret, key, "sha256").digest()
 
     def get(self, key, text):
-        row = self.db.execute("SELECT value FROM memo WHERE key=?", (self._key(key),)).fetchone()
+        row = self._run("SELECT value, used FROM memo WHERE key=?", (self._key(key),))
         if row is None:
             return None
-        self.db.execute("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
+        if row[1] != self.today:
+            self._run("UPDATE memo SET used=? WHERE key=?", (self.today, self._key(key)))
         value = json.loads(__import__("zlib").decompress(row[0]).decode("utf-8", "surrogatepass"))
         if isinstance(value, str):
             return value
@@ -6651,10 +6672,9 @@ class _MemoFile:
                     runs.append([c if c >= 0 else -1, 1])
             value = [result, runs, still]
         blob = __import__("zlib").compress(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass"))
-        self.db.execute("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
+        self._run("INSERT OR REPLACE INTO memo VALUES (?,?,?)", (self._key(key), blob, self.today))
 
     def close(self):
-        self.db.commit()
         self.db.close()
 
 
@@ -6691,12 +6711,13 @@ def memo(path):
     if _MEMO.file is not None:
         yield
         return
-    _MEMO.file = _MemoFile(path)
+    file = _MemoFile(path)
+    _MEMO.file = file if file.ready else None
     try:
         yield
     finally:
         with _MEMO.lock:
-            file, _MEMO.file = _MEMO.file, None
+            _MEMO.file = None
             file.close()
 
 

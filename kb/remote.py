@@ -26,6 +26,9 @@ OFF_NETWORK = re.compile(r"Operation timed out|Connection timed out|No route to 
 # its ssh exits and the connection closes instead of waiting for TCP to give up hours later.
 KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 STDERR_TAIL = 600
+# The last line of a whole answer, and no JSON: a link can end between two lines and ssh still exit 0, so an answer
+# without it is cut short.
+END = "#superhistory-end\n"
 BOOTSTRAP = """
 import importlib.abc, importlib.util, sys
 
@@ -140,6 +143,7 @@ def _serve(request):
     with kept:
         for line in lines:
             sys.stdout.write(line + "\n")
+    sys.stdout.write(END)
     sys.stdout.flush()
     return 0
 
@@ -170,22 +174,24 @@ class SshReader:
                                         text=True, encoding="utf-8", errors="replace")
             except OSError as exc:
                 raise RuntimeError(mask(f"ssh did not start: {exc}")) from None
+            line = ""
             try:
-                received = False
                 for line in proc.stdout:
-                    received = True
-                    yield line
+                    # A line cut off in the middle is no event; what ssh says below tells why.
+                    if line != END and line.endswith("\n"):
+                        yield line
             except BaseException:
                 proc.kill()
                 proc.wait()
                 raise
             finally:
                 proc.stdout.close()
-            if proc.wait() != 0:
+            if proc.wait() != 0 or line != END:
                 err.seek(0)
                 stderr = mask(err.read().decode(errors="replace"))[-STDERR_TAIL:]
                 away = proc.returncode == 255 and OFF_NETWORK.search(stderr)
-                failed = mask(f"ssh {self.host.name} exited {proc.returncode}: {stderr}")
-                if away and received:
+                cut = "" if line == END else " before the end of its answer"
+                failed = mask(f"ssh {self.host.name} exited {proc.returncode}{cut}: {stderr}")
+                if away and line:
                     raise InterruptedRead(failed)
                 raise (HostAway if away else RuntimeError)(failed)
