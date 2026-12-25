@@ -253,6 +253,8 @@ class LinuxTest(ScheduleCase):
     def test_the_service_carries_the_path_it_was_turned_on_with(self):
         path = self.path_with("/home/sam/.local/bin")
         with mock.patch.dict(os.environ, {"PATH": path}):
+            for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+                os.environ.pop(name, None)
             self.on()
         env = unit_lines(self.unit_dir / SERVICE)["Environment"]
         self.assertEqual(env, [f'"PATH={path}"'])
