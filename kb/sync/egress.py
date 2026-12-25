@@ -7,6 +7,7 @@ leaves joins two pieces kb's mask read apart. It is masked as `hide` says, read 
 names, so a secret split by invisible characters, or glued to a word by one, is hidden.
 The relay's own requests carry only ciphertext and key material, and pass as they are.
 """
+import hashlib
 import json
 import unicodedata
 
@@ -33,10 +34,19 @@ def _kind(ch, keep):
 def visible(text, keep="\n\t\r"):
     """`text` as it leaves, before masking: what kb's mask reads through left out, and every other invisible or control
     character a space, so leaving them out never joins two pieces kb's mask read apart."""
-    return "".join(" " if k == 2 else ch for ch in text if (k := _kind(ch, keep)) != 1)
+    kinds = {ch: _kind(ch, keep) for ch in set(text)}
+    if not any(kinds.values()):
+        return text
+    return "".join(" " if kinds[ch] == 2 else ch for ch in text if kinds[ch] != 1)
 
 
 PASSES = 8
+# The texts hide() found nothing in, by a digest of each, so one met again costs a hash and not a masking pass. A Sync
+# record's field names, source and host repeat in every record, a pack is read again before it goes up, and a summary
+# reads its whole item for its hash. Long texts are kept apart, so the many short ones never push them out.
+LONG = 1024
+KEPT = 1 << 17
+_CLEAR = (set(), set())
 
 
 def hide(text, keep="\n\t\r", headless=True):
@@ -51,7 +61,16 @@ def hide(text, keep="\n\t\r", headless=True):
     same however often it runs. A text that needs more than PASSES rounds, or still changes after PASSES passes, is
     hidden whole. `headless` also masks a recovery code written without its head, which only what leaves the computer
     does."""
-    return _hide(text, keep, headless, False)[0]
+    clear = _CLEAR[len(text) >= LONG]
+    digest = hashlib.sha256(f"{len(keep)} {keep}{headless} {text}".encode("utf-8", "surrogatepass")).digest()
+    if digest in clear:
+        return text
+    hidden = _hide(text, keep, headless, False)[0]
+    if hidden == text:
+        if len(clear) >= KEPT:
+            clear.clear()
+        clear.add(digest)
+    return hidden
 
 
 def hide_with_origin(text, keep="\n\t\r", headless=True):
@@ -74,8 +93,7 @@ def _hide(text, keep, headless, track):
 
 def _masked(text, keep, headless, track):
     """One pass: (the text, and with `track` where each character of it came from in `text`)."""
-    kinds = [_kind(ch, keep) for ch in text]
-    if not any(kinds) and not keys.has_glued_code(text):
+    if not any(_kind(ch, keep) for ch in set(text)) and not keys.has_glued_code(text):
         masked = mask(text)
         came = None
         if track:
