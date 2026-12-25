@@ -100,6 +100,8 @@ class Finding2MaskingIsStable(unittest.TestCase):
             self.assertEqual(egress.hide("VRC1" + "A" * 32, headless=False), "[masked]")
             bare = "000G 40R4 0M30 E209 185G R38E 1W81 24GK"
             self.assertEqual((egress.hide(bare, headless=False), egress.hide(bare)), (bare, "[masked]"))
+            self.assertEqual(egress.hide("note", keep="\n\t\r\0True"), "note")
+            self.assertEqual(egress.hide("True\0note"), egress._hide("True\0note", "\n\t\r", True, False)[0])
 
     def test_one_sync_signs_the_glued_token_once_and_it_never_leaves(self):
         world = World()

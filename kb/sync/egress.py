@@ -62,7 +62,7 @@ def hide(text, keep="\n\t\r", headless=True):
     hidden whole. `headless` also masks a recovery code written without its head, which only what leaves the computer
     does."""
     clear = _CLEAR[len(text) >= LONG]
-    digest = hashlib.sha256(f"{keep}\0{headless}\0{text}".encode("utf-8", "surrogatepass")).digest()
+    digest = hashlib.sha256(f"{len(keep)} {keep}{headless} {text}".encode("utf-8", "surrogatepass")).digest()
     if digest in clear:
         return text
     hidden = _hide(text, keep, headless, False)[0]
