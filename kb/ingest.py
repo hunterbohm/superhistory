@@ -11,7 +11,7 @@ import time
 
 from kb import ai, decisions, ids, mask as mask_module, store, summarize
 from kb.mask import holds_secret, id_names, mask, masked_log, secret_in_id
-from kb.remote import HostAway, InterruptedRead, SshReader
+from kb.remote import HostAway, InterruptedRead, SshReader, indexed_memo
 from kb.sources import Excludes, Gone, Item, Progress, Run
 
 COMMIT_EVERY = 200
@@ -168,7 +168,7 @@ def run(db, config, log, only=(), with_summaries=True, model_factory=None, memo=
                 failures += 1
                 continue
             unit = f"{source.name}@{host}"
-            kept = mask_module.memo(memo) if memo is not None and source.type.reads_files else contextlib.nullcontext()
+            kept = indexed_memo(memo) if memo is not None and source.type.reads_files else contextlib.nullcontext()
             try:
                 with kept:
                     if host == config.machine:
@@ -196,7 +196,7 @@ def run(db, config, log, only=(), with_summaries=True, model_factory=None, memo=
         try:
             # The summary step masks each item's stored text again, whole; a long session grows at its end, so the memo
             # finds every piece of it but the last from the run before.
-            with mask_module.memo(memo) if memo is not None else contextlib.nullcontext():
+            with indexed_memo(memo) if memo is not None else contextlib.nullcontext():
                 summarize.run(db, config, model_factory(), log)
         except Exception as exc:
             log.exception("summarize failed")
