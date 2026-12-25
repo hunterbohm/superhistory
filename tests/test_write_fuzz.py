@@ -354,7 +354,7 @@ def run(root, sequences=SEQUENCES, ops=None, part=(0, 1)):
 
 
 class WriteSequenceFuzz(unittest.TestCase):
-    # The sequences in four parts, every fourth one from a different start, so CI can run them at once.
+    # The sequences in two parts, every second one, so CI can run them at once.
     PARTS = 2
 
     def test_no_write_sequence_leaves_a_secret_for_a_reader_or_a_false_current_mark_part_1(self):

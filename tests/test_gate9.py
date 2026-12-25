@@ -1,5 +1,6 @@
 """The gate 9 re-check's findings (2026-11-02, at main 4d7a130), each masked as a reader stores it: a token behind a
 terminal colour code, a password an agent types into a page, and the shapes after them. Made-up secrets only."""
+import functools
 import json
 import os
 import random
@@ -741,10 +742,13 @@ class HeaderFieldTest(unittest.TestCase):
         self.assertLessEqual(self.CHANGED, set(lowered))
         mine = set(lowered[k::4])
         changed = set()
+        # keep_mask's answers are those with the headers known; those without them are kept apart.
+        without = {n: functools.lru_cache(maxsize=None)(getattr(mask_module, n).__wrapped__)
+                   for n in ("mask", "mask_with_origin")}
         for name in [name for name in names if name.lower() in mine]:
             for value in values:
                 now = mask_all({name: value})
-                with mock.patch.object(mask_module, "_HEADER_NAMES", frozenset()):
+                with mock.patch.multiple(mask_module, _HEADER_NAMES=frozenset(), **without):
                     before = mask_all({name: value})
                 if now != before:
                     changed.add(name.lower())

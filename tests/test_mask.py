@@ -6329,9 +6329,9 @@ class Base64ReviewTwentySixthTest(unittest.TestCase):
                      "words": ("notes deploy " + mark.join(cut[0]) + " today", cut[:1])}
             for shape, (joined, lines) in forms.items():
                 pieces = [piece for line in lines for piece in line if len(piece) >= 4]
-                # every sixth separator, from another one at each width, with the depths and the two readings in turn
-                for between in self.JOINERS[turn % 6::6]:
-                    depth, older, i = i % 3, i // 3 % 2, i + 1
+                # every fifth separator, from another one at each width, with the depths and the two readings in turn
+                for between in self.JOINERS[turn % 5::5]:
+                    depth, older, i = (i + turn) % 3, i // 3 % 2, i + 1
                     text = self.split_written("[masked]" + nl + cert + nl + joined + nl + nl + "next paragraph",
                                               between, depth)
                     masked = Base64ReviewEighteenTest.masks(text, older)
@@ -6350,16 +6350,15 @@ class Base64ReviewTwentySixthTest(unittest.TestCase):
         for word in ("kmpt", "Xyzw", "ABCE", "Next"):
             pieces = ["Qw7Z", word, "Rt5H", "9LbN", "Pq2R"]
             for between in self.JOINERS:
-                depth, i = i % 3, i + 1
-                if True:
-                    text = self.split_written("[masked]" + nl + cert + nl + "notes deploy " + mark.join(pieces)
-                                              + " today" + nl + nl + "next paragraph", between, depth)
-                    for older in (bool(i // 3 % 2),):
-                        with self.subTest(word=word, between=between, depth=depth, older=older):
-                            masked = Base64ReviewEighteenTest.masks(text, older)
-                            self.assertEqual([p for p in pieces if text.count(p) == 1 and p in masked], [])
-                            if depth < 2:  # in JSON inside JSON, as on main, a blank line ends no rest
-                                self.assertIn("next paragraph", masked)
+                depth, i = (i + i // len(self.JOINERS)) % 3, i + 1
+                older = bool(i // 3 % 2)
+                text = self.split_written("[masked]" + nl + cert + nl + "notes deploy " + mark.join(pieces)
+                                          + " today" + nl + nl + "next paragraph", between, depth)
+                with self.subTest(word=word, between=between, depth=depth, older=older):
+                    masked = Base64ReviewEighteenTest.masks(text, older)
+                    self.assertEqual([p for p in pieces if text.count(p) == 1 and p in masked], [])
+                    if depth < 2:  # in JSON inside JSON, as on main, a blank line ends no rest
+                        self.assertIn("next paragraph", masked)
 
     def test_a_keys_pieces_joined_by_short_words_or_written_as_a_tags_name_past_a_certificate_stay_masked(self):
         # A fresh review of 0e26db3: a short word between pieces ended a row, so pieces of uneven width joined by
@@ -7876,6 +7875,7 @@ class KeyShapeTest(unittest.TestCase):
                     end = stop.start() if stop else len(text)
                 masked = mask(text)
                 self.assertTrue(masked.startswith("note [masked]"), f"seq {seq}: {text!r}")
+                self.assertNotIn("walrus2secret9", masked, f"seq {seq}: {text!r}")
                 self.assertEqual(masked, mask(text[:start] + "[masked]" + text[end:]), f"seq {seq}: {text!r}")
                 if after.endswith("the next paragraph") and text[end:] in (after, after[1:]):
                     self.assertEqual(masked, "note [masked]" + text[end:], f"seq {seq}: {text!r}")
