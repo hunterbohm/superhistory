@@ -18,9 +18,8 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
-from kb.mask import is_auth_noise, mask, mask_all, typed_secrets
+from kb.mask import clip, is_auth_noise, mask, mask_all, typed_secrets
 from kb.sources import Item, Progress, SourceType, iso
-from kb.sources._files import clip
 
 TOOL_CHARS = 300
 USER_CHARS = 3000
