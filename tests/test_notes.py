@@ -374,6 +374,29 @@ class MountsTest(NotesCase):
         ingest.run_unit(db, source, "m1", ingest.LocalReader(), LOG, "m1:")
         self.assertEqual(self.stored(db), {"m1:Agents/Workspaces/cc/AGENTS.md", "m1:Agents/stray.md"})
 
+    def test_a_note_deleted_inside_uncovers_the_older_one_in_the_mount(self):
+        inside, since = os.path.join(self.root, "Agents"), time.time() + 60  # a new file's ctime is now
+
+        def read():
+            return {i: item.content.rpartition("\n")[2]
+                    for i, item in self.events({"Agents": self.outside}, since).items()}
+        write(self.root, "Agents/a.md", "here")
+        write(self.outside, "a.md", "there")
+        self.assertEqual(read(), {})
+        os.remove(os.path.join(inside, "a.md"))
+        os.utime(inside, (since + 60, since + 60))
+        self.assertEqual(read(), {"Agents/a.md": "there"})
+        os.rmdir(inside)
+        self.assertEqual(read(), {})
+        os.utime(self.root, (since + 60, since + 60))
+        self.assertEqual(read(), {"Agents/a.md": "there"})
+
+    def test_a_missing_mount_inside_another_mount_prunes_nothing(self):
+        write(self.outside, "Work/old.md", "in the first mount")
+        with self.assertRaises(FileNotFoundError):
+            ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside,
+                                                              "Agents/Work": self.outside + "-missing"}))
+
     def test_notes_moved_out_keep_their_ids_and_nothing_is_pruned_or_doubled(self):
         write(self.root, "Areas/a.md", "inside", mtime=time.time() - 3600)
         write(self.root, "Agents/Workspaces/cc/AGENTS.md", "walrus rules", mtime=time.time() - 3600)
