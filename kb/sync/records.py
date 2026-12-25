@@ -408,7 +408,8 @@ def changes(db, own):
     """Every own item, summary and mark that differs from what sync_sent says went out, as (key, record or None,
     digest or None).
 
-    Read in one transaction. Records carry v=0 until the caller gives them versions.
+    Read in one transaction. Records carry v=0 until the caller gives them versions, and one with text to read carries
+    no body: a first push has the whole store to send, so with_body() reads each as it is queued.
     """
     db.execute("BEGIN")
     try:
@@ -418,7 +419,7 @@ def changes(db, own):
         for key, digest in now.items():
             if sent.get(key) != digest:
                 lane, s, i, marker = key
-                out.append((key, Record(lane, s, i, 0, _READ[lane](db, s, i, marker)), digest))
+                out.append((key, Record(lane, s, i, 0, None), digest))
         for key in sent.keys() - now.keys():
             lane, s, i, marker = key
             if lane == "item":
@@ -434,23 +435,34 @@ def changes(db, own):
     return sorted(out, key=lambda c: KINDS[c[1].kind].order if c[1] else 0)
 
 
+def with_body(db, key, rec):
+    """A record of changes() with its body as the store holds it now, or None where the item has gone since. An item
+    written since then goes as it is now, and once more on the next push, as its digest is another."""
+    if rec.body is None:
+        rec = dataclasses.replace(rec, body=_READ[key[0]](db, *key[1:]))
+    return rec if rec.body is not None else None
+
+
 def stage(db, changed, now_ms):
-    """Give each change its version and queue it. Runs inside the caller's transaction."""
-    lines = []
+    """Give each change its version and queue it. Runs inside the caller's transaction. Returns how many it queued."""
+    queued = 0
     for key, rec, digest in changed:
         if rec is not None:
+            rec = with_body(db, key, rec)
+            if rec is None:
+                continue  # the next push sees that it is gone
             rec = dataclasses.replace(rec, v=next_version(state.version(db, key), now_ms))
             state.set_version(db, key, rec.v, gone=rec.kind == "gone")
             if rec.kind == "supersede":
                 db.execute("UPDATE supersedes SET v=? WHERE source=? AND source_id=? AND marked_by=?",
                            (rec.v, rec.source, rec.source_id, rec.body["by"]))
-            lines.append(to_json(rec))
+            state.add_outbox(db, [to_json(rec)])
+            queued += 1
         if digest is None:
             state.drop_sent(db, key)
         else:
             state.set_sent(db, key, digest)
-    state.add_outbox(db, lines)
-    return len(lines)
+    return queued
 
 
 def replica(db):
