@@ -257,6 +257,29 @@ class GitHubIngestTest(GitHubCase):
         self.assertEqual(hits[0]["meta"]["url"], f"https://github.com/{REPO}/issues/20")
         self.assertEqual(hits[0]["meta"]["host"], "m1")
 
+    def test_a_thread_listed_again_unchanged_is_not_read_again(self):
+        db = store.connect(os.path.join(self.tmp, "superhistory.sqlite"))
+        self.addCleanup(db.close)
+        run = lambda: self.assertEqual(ingest.run(db, self.parse(), LOG, with_summaries=False), 0)
+        mark = lambda: json.loads(store.get_watermark(db, "threads", "m1"))
+        self.gh.add(1, self.now - 1200, title="Quiet")
+        self.gh.add(2, self.now - 600, title="Newest")
+        run()
+        self.assertEqual((sorted(self.gh.views()), mark()), ([1, 2], self.now - 600))
+        run()
+        self.assertEqual((sorted(self.gh.views()), mark()), ([1, 2], self.now - 600))
+        self.gh.add(3, self.now - 900, title="Reached the search late")
+        run()
+        self.assertEqual((sorted(self.gh.views()), mark()), ([1, 2, 3], self.now - 600))
+        self.gh.add(1, self.now - 300, title="Quiet", state="CLOSED")
+        run()
+        self.assertEqual((sorted(self.gh.views()), mark()), ([1, 1, 2, 3], self.now - 300))
+        titles = {t for (t,) in db.execute("SELECT title FROM docs WHERE source='threads'")}
+        self.assertIn(f"{REPO}#1 [issue closed]: Quiet", titles)
+        db.execute("DELETE FROM ingest_state WHERE source='threads' AND key='m1'")  # as a change of settings does
+        run()
+        self.assertEqual((sorted(self.gh.views()), mark()), ([1, 1, 1, 2, 2, 3, 3], self.now - 300))
+
     def test_config_options_and_excludes_reach_the_source(self):
         at = self.now - DAY
         self.gh.add(1, at, title="Kept")

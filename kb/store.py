@@ -770,6 +770,13 @@ def item_rows(db, rid):
         "WHERE r.id = ? ORDER BY json_extract(i.metadata, '$.chunk')", (rid,)).fetchall()
 
 
+def item_ts(db, source, source_id):
+    """The time the item is stored under, or None when it is not stored."""
+    row = db.execute("SELECT ts FROM docs WHERE source=? AND source_id=? AND kind IN ('doc', 'raw') LIMIT 1",
+                     (source, source_id)).fetchone()
+    return row[0] if row else None
+
+
 def as_stored(rows):
     """Whether an item's rows (item_rows) may be cut as they are stored: every one records today's mask version, so
     the item was masked as one text with today's mask() when it was stored (current)."""

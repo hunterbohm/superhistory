@@ -23,9 +23,10 @@ _UNBUILT = object()
 
 
 class LocalReader:
-    def __init__(self, model_factory=None, plugins_dir=""):
+    def __init__(self, model_factory=None, plugins_dir="", stored=lambda source, source_id: None):
         self._model_factory = model_factory or (lambda: None)
         self._plugins_dir = plugins_dir
+        self._stored = stored
         self._built = _UNBUILT
 
     def _model(self):
@@ -39,7 +40,7 @@ class LocalReader:
 
     def _run(self, source, since):
         return Run(source.options, Excludes(source.exclude), since, self._model() if source.type.needs_model else None,
-                   self._plugins_dir)
+                   self._plugins_dir, lambda source_id: self._stored(source.name, source_id))
 
     def events(self, source, since):
         if sys.platform not in source.type.platforms:
@@ -152,7 +153,9 @@ def run(db, config, log, only=(), with_summaries=True, model_factory=None, memo=
     model_factory = model_factory or (lambda: ai.load(config.ai))
     store.clean_state(db)
     db.commit()
-    local = LocalReader(model_factory, config.plugins_dir)
+    own = ids.prefix(config.owner)
+    local = LocalReader(model_factory, config.plugins_dir,
+                        lambda source, source_id: store.item_ts(db, source, own + source_id))
     remote = {h.name: SshReader(h) for h in config.hosts}
     away = set()
     failures = 0
@@ -172,7 +175,7 @@ def run(db, config, log, only=(), with_summaries=True, model_factory=None, memo=
             try:
                 with kept:
                     if host == config.machine:
-                        run_unit(db, source, host, local, log, ids.prefix(config.owner))
+                        run_unit(db, source, host, local, log, own)
                     else:
                         run_unit(db, source, host, remote[host], log, ids.prefix(config.owner, host))
             except Exception as exc:

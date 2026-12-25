@@ -56,6 +56,9 @@ class Run(NamedTuple):
     since: Optional[Mark]         # the last run's largest mark, or None on the first run
     model: Any = None             # the AI plug-in, for types that need one
     plugins_dir: str = ""         # the folder source plug-ins are run from, for the plugin type
+    # The time an item is stored under, given its source_id, or None: for a source whose listing names an item's time,
+    # to read only what changed. Known only where the store is, so never on another computer.
+    stored: Callable[[str], Optional[str]] = lambda source_id: None
 
 
 class SourceType(NamedTuple):
