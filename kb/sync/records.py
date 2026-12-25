@@ -370,9 +370,13 @@ def read_summary(db, source, source_id):
     return {"of_hash": rows[0]["metadata"].get("of_hash", "") if rows else "", "rows": rows}
 
 
+def _mark_row(db, source, source_id, by):
+    return db.execute("SELECT new_source, new_source_id, at FROM supersedes WHERE source=? AND source_id=? AND marked_by=?",
+                      (source, source_id, by)).fetchone()
+
+
 def read_mark(db, source, source_id, by):
-    row = db.execute("SELECT new_source, new_source_id, at FROM supersedes WHERE source=? AND source_id=? AND marked_by=?",
-                     (source, source_id, by)).fetchone()
+    row = _mark_row(db, source, source_id, by)
     return {"by": by, "new": [row[0], row[1]] if row and row[0] is not None else None, "at": row[2] if row else ""}
 
 
@@ -420,14 +424,15 @@ def _own_digests(db, own, passed=None):
 
 
 _READ = {"item": lambda db, s, i, m: read_item(db, s, i), "summary": lambda db, s, i, m: read_summary(db, s, i),
-         "supersede": read_mark}
+         "supersede": lambda db, s, i, m: read_mark(db, s, i, m) if _mark_row(db, s, i, m) else None}
 
 
 def changes(db, own, checked=False):
     """Every own item, summary and mark that differs from what sync_sent says went out, as (key, record or None,
     digest or None). With `checked`, the ids of what went out as it is now are not checked for a secret again.
 
-    Read in one transaction. Records carry v=0 until the caller gives them versions.
+    Read in one transaction. Records carry v=0 until the caller gives them versions, and one with text to read carries
+    no body: a first push has the whole store to send, so as_now() reads each as it is queued.
     """
     db.execute("BEGIN")
     try:
@@ -437,7 +442,7 @@ def changes(db, own, checked=False):
         for key, digest in now.items():
             if sent.get(key) != digest:
                 lane, s, i, marker = key
-                out.append((key, Record(lane, s, i, 0, _READ[lane](db, s, i, marker)), digest))
+                out.append((key, Record(lane, s, i, 0, None), digest))
         for key in sent.keys() - now.keys():
             lane, s, i, marker = key
             if lane == "item":
@@ -453,23 +458,41 @@ def changes(db, own, checked=False):
     return sorted(out, key=lambda c: KINDS[c[1].kind].order if c[1] else 0)
 
 
+_DIGEST = {"item": lambda b: b["meta"].get("hash"), "summary": lambda b: summary_digest(b["rows"]),
+           "supersede": lambda b: mark_digest(b["new"], b["at"])}
+
+
+def as_now(db, key, rec, digest):
+    """(record, digest) of a change with its body as the store holds it now, which may be newer than the list, or
+    (None, None) where the item, its summary or the mark has gone since: the next push says so."""
+    if rec.body is None:
+        body = _READ[key[0]](db, *key[1:])
+        if not body or not body.get("rows", True):
+            return None, None
+        rec, digest = dataclasses.replace(rec, body=body), _DIGEST[key[0]](body)
+    return rec, digest
+
+
 def stage(db, changed, now_ms):
-    """Give each change its version and queue it. Runs inside the caller's transaction."""
-    lines = []
+    """Give each change its version and queue it. Runs inside the caller's transaction. Returns how many it queued."""
+    queued = 0
     for key, rec, digest in changed:
         if rec is not None:
+            rec, digest = as_now(db, key, rec, digest)
+            if rec is None:
+                continue
             rec = dataclasses.replace(rec, v=next_version(state.version(db, key), now_ms))
             state.set_version(db, key, rec.v, gone=rec.kind == "gone")
             if rec.kind == "supersede":
                 db.execute("UPDATE supersedes SET v=? WHERE source=? AND source_id=? AND marked_by=?",
                            (rec.v, rec.source, rec.source_id, rec.body["by"]))
-            lines.append(to_json(rec))
+            state.add_outbox(db, [to_json(rec)])
+            queued += 1
         if digest is None:
             state.drop_sent(db, key)
         else:
             state.set_sent(db, key, digest)
-    state.add_outbox(db, lines)
-    return len(lines)
+    return queued
 
 
 def replica(db):

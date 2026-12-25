@@ -2,6 +2,7 @@ import json
 import os
 import random
 import tempfile
+import tracemalloc
 import unittest
 
 from kb import ids, store
@@ -253,6 +254,67 @@ class StoreToStoreTest(unittest.TestCase):
         store.mark_superseded(self.a, "notes", f"{B}@laptop:old", ("notes", f"{A}:new"), A, "2026-10-02")
         self.assertEqual(sorted((key[0], key[2]) for key, _, _ in records.changes(self.a, A)),
                          [("item", f"{A}:new"), ("supersede", f"{B}@laptop:old")])
+
+    def test_a_first_push_holds_the_text_of_one_item_at_a_time(self):
+        for n in range(20):
+            put_rows(self.a, "notes", f"{A}:{n}", "2026-10-01", "T", ["x" * 100_000], {"hash": str(n)})
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        changed = records.changes(self.a, A)
+        with state.tx(self.a):
+            self.assertEqual(records.stage(self.a, changed, self.now), 20)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1_000_000, "of 2,000,000 characters queued")
+        self.assertEqual(self.a.execute("SELECT count(*), min(length(record)) > 100000 FROM sync_outbox").fetchone(), (20, 1))
+
+    def test_what_is_written_between_finding_and_queueing_goes_as_it_is_now_or_on_the_next_push(self):
+        def push():
+            changed = records.changes(self.a, A)
+            yield
+            with state.tx(self.a):
+                records.stage(self.a, changed, self.now)
+                sent = [records.from_wire(json.loads(r)) for r, in self.a.execute("SELECT record FROM sync_outbox ORDER BY id")]
+                self.a.execute("DELETE FROM sync_outbox")
+            yield [(rec.kind, rec.source_id[len(A) + 1:], "".join(rec.body["rows"]) if rec.kind == "item" else "")
+                   for rec in sent]
+
+        def put(name, text):
+            put_item(self.a, "notes", f"{A}:{name}", "2026-10-01", "T", text, {})
+        put("edited", "one")
+        put("deleted", "one")
+        first = push()
+        next(first)
+        put("edited", "two")
+        store.delete_item(self.a, "notes", f"{A}:deleted")
+        self.assertEqual(next(first), [("item", "edited", "two")])
+        again = push()
+        next(again)
+        self.assertEqual(next(again), [], "what went is what the store holds")
+        put("edited", "three")
+        back = push()
+        next(back)
+        put("edited", "four")
+        self.assertEqual(next(back), [("item", "edited", "four")])
+        put("edited", "three")
+        again = push()
+        next(again)
+        self.assertEqual(next(again), [("item", "edited", "three")], "the text it was listed with, sent for the first time")
+        put_summary(self.a, "notes", f"{A}:edited", "h", [("atom", "Fact", "a fact")])
+        put("new", "one")
+        put_summary(self.a, "notes", f"{A}:new", "h", [("atom", "Fact", "a fact")])
+        store.mark_superseded(self.a, "notes", f"{A}:new", ("notes", f"{A}:edited"), A)
+        gone = push()
+        next(gone)
+        store.delete_item(self.a, "notes", f"{A}:new")
+        self.a.execute("DELETE FROM supersedes")
+        self.assertEqual(next(gone), [("summary", "edited", "")])
+        put("edited", "five")
+        late = push()
+        next(late)
+        store.delete_item(self.a, "notes", f"{A}:edited")
+        self.assertEqual(next(late), [("summary", "edited", "")], "the old text's summary, cleared by the edit; no item")
+        again = push()
+        next(again)
+        self.assertEqual(next(again), [("gone", "edited", "")])
 
     def test_a_record_needs_an_install_prefix(self):
         wire = {"k": "item", "v": 1, "s": "notes", "ts": "t", "title": "T", "meta": {"hash": "h"}, "rows": ["x"]}
