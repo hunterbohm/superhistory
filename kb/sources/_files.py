@@ -3,6 +3,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+from kb import mask as masking
 from kb.sources import SPACE, Item
 
 MAX_BYTES = 1_000_000
@@ -10,6 +11,20 @@ FILENAME_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T_-](\d{2})(\d{2}))?(?
 FRONT_DATE = re.compile(rf"^(?:date|created){SPACE}*:{SPACE}*(.*)$", re.I)
 ANY_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?")
 DELIMITER = re.compile(r"---[ \t]*\r?")
+
+
+def clip(text, limit):
+    """kb.mask.clip(), with the masked text kept in the memo file (kb.mask.memo) where one is open, however short the
+    text is: mask() keeps none under MEMO_LEAST characters. An agent session is read whole each time it grows, and most
+    of its tool calls and results are short, so masking them again was most of the work of reading it again."""
+    memo = masking._MEMO
+    if memo.file is None or len(text) >= masking.MEMO_LEAST:
+        return masking.clip(text, limit)
+    found = memo.get("text", text)
+    if found is None:
+        found = masking.mask(text)
+        memo.put("text", text, found)
+    return found if len(found) <= limit else found[:limit] + " …"
 
 
 def _iso(dt):

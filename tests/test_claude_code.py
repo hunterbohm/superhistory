@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-from kb import config, ingest, search, store
+from kb import config, ingest, mask as masking, search, store
 from kb.sources import Excludes, Gone, Item, Progress, Run
 from kb.sources import claude_code
 from kb.sources.claude_code import TYPE, Options
@@ -57,6 +57,30 @@ class ClaudeCodeCase(unittest.TestCase):
 
 
 class ReadingTest(ClaudeCodeCase):
+    def test_a_grown_session_masks_no_short_tool_text_again(self):
+        def calls(first, last):
+            for i in range(first, last):
+                command = {"command": f"run --token=Xk7Qp2Rt9Lm4Vz{i:02}"}
+                yield {"type": "assistant", "timestamp": "2026-10-18T10:02:00Z", "sessionId": SESSION, "message": {
+                    "content": [{"type": "tool_use", "name": "Bash", "input": command}]}}
+                yield {"type": "user", "timestamp": "2026-10-18T10:02:01Z", "sessionId": SESSION, "message": {
+                    "content": [{"type": "tool_result", "content": f"result {i} of the run"}]}}
+
+        def read(last):
+            masking._MEMO.kept.clear()  # as a later run of the program starts
+            self.write("proj/a.jsonl", turns(SESSION, "Fix the build") + list(calls(0, last)))
+            with masking.memo(os.path.join(self.tmp.name, "cache", "mask-memo.sqlite")), \
+                    mock.patch.object(masking, "_mask_whole", wraps=masking._mask_whole) as whole:
+                item = self.items()[SESSION]
+            return item, [call.args[0] for call in whole.call_args_list]
+
+        read(20)
+        grown, masked = read(21)
+        self.assertEqual([t for t in masked if "run" in t], ["run --token=Xk7Qp2Rt9Lm4Vz20", "result 20 of the run"])
+        self.assertEqual(grown.content.count("[masked]"), 21)
+        self.assertNotIn("Xk7Qp2", grown.content)
+        self.assertEqual(grown.content, self.items()[SESSION].content)  # as read without the memo
+
     def test_a_session_another_agent_started_is_marked_subagent(self):
         prompts = {
             "own": "why is the nightly backup off?",
