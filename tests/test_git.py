@@ -228,6 +228,59 @@ class GitSourceTest(GitCase):
         self.assertIn(f"git: skipped {broken}: git log", err.getvalue())
 
 
+class GitQuietRepoTest(GitCase):
+    """A repository in which no branch or tag changed since the last run is not listed again that day."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.repo("code/app")
+        self.commit(self.path, "first")
+        self.noon = self.now // DAY * DAY + DAY // 2
+        self.touch(self.noon - 3600)
+
+    def touch(self, when):
+        for folder, _, files in os.walk(os.path.join(self.path, ".git")):
+            for name in [folder, *(os.path.join(folder, f) for f in files)]:
+                os.utime(name, (when, when))
+
+    def listed(self, since):
+        """The titles a run at noon reads, and whether it asked git for the repository's commits."""
+        with mock.patch("time.time", return_value=self.noon), mock.patch.object(git, "_own_shas", wraps=git._own_shas) as log:
+            return [i.title for i in items(self.read(since=since))], log.called
+
+    def test_a_quiet_repository_is_not_listed_twice_a_day(self):
+        self.assertEqual(self.listed(None), (["~/code/app: first"], True))
+        self.assertEqual(self.listed(self.noon - 900), ([], False))
+
+    def test_a_new_commit_branch_tag_or_packed_ref_lists_it(self):
+        def commit():
+            self.commit(self.path, "second")
+
+        def branch():
+            self.sh(self.path, "branch", "team/deep/name")
+
+        def tag():
+            self.sh(self.path, "tag", "v1")
+
+        def pack():
+            self.sh(self.path, "pack-refs", "--all")
+
+        for change in (commit, branch, tag, pack):
+            with self.subTest(change=change.__name__):
+                self.touch(self.noon - 3600)
+                self.assertFalse(self.listed(self.noon - 900)[1])
+                change()  # stamped with the real time, which is after `since`
+                since = min(self.noon - 900, self.now - 60)
+                with mock.patch.object(git, "_own_shas", wraps=git._own_shas) as log, \
+                        mock.patch("time.time", return_value=since // DAY * DAY + DAY - 1):
+                    self.read(since=since)
+                self.assertTrue(log.called)
+
+    def test_the_first_run_of_a_day_lists_every_repository(self):
+        # One moved here from a folder no source reads, or whose listing failed, has no newer ref.
+        self.assertEqual(self.listed(self.noon - DAY), (["~/code/app: first"], True))
+
+
 class GitExcludeTest(GitCase):
     def test_node_modules_and_syncthing_folders_are_skipped_by_default(self):
         self.commit(self.repo("code/app/node_modules/pkg"), "Vendored")

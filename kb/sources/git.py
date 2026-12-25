@@ -45,6 +45,7 @@ class Repo(NamedTuple):
     path: str
     id: str
     github: bool
+    common: str
 
 
 class Commit(NamedTuple):
@@ -113,8 +114,37 @@ def _repos(options, excluded):
             if excluded(home_key(main, home)):
                 continue
             m = GITHUB.search(remote)
-            found[common] = Repo(main, f"{m.group(1)}/{m.group(2)}" if m else home_key(main, home), bool(m))
+            found[common] = Repo(main, f"{m.group(1)}/{m.group(2)}" if m else home_key(main, home), bool(m),
+                                 common)
     return sorted(found.values(), key=lambda r: (not r.github, r.path))
+
+
+def _refs_changed(common, since):
+    """Whether a branch, remote-tracking branch or tag of the repository whose git folder is `common` changed after
+    `since`: git writes each change through a lock file beside it, so a folder of refs, or the file of packed ones, is
+    newer then. Without one, no commit came that the last run did not list. True where it cannot be told."""
+    if os.path.exists(os.path.join(common, "reftable")):
+        return True
+    try:
+        if os.stat(os.path.join(common, "packed-refs")).st_mtime > since:
+            return True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return True
+    folders = [os.path.join(common, "refs")] + [os.path.join(common, "refs", kind) for kind in ("heads", "remotes", "tags")]
+    while folders:
+        path = folders.pop()
+        try:
+            if os.stat(path).st_mtime > since:
+                return True
+            if path != os.path.join(common, "refs"):  # agent tools keep thousands of refs in other folders here
+                folders += [e.path for e in os.scandir(path) if e.is_dir(follow_symlinks=False)]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
 
 
 def _own_shas(repo, after, identity):
@@ -156,7 +186,11 @@ def extract(run):
     after = started - run.options.window_days * 86400 if run.since is None else run.since - OVERLAP
     identity = _identity(run.options)
     seen = set()
+    # The day's first run lists every repository, so one moved here, or whose listing failed, waits a day at most.
+    listed_today = run.since is not None and run.since // 86400 == started // 86400
     for repo in _repos(run.options, run.excludes):
+        if listed_today and not _refs_changed(repo.common, run.since):
+            continue
         try:
             shas = [sha for sha in _own_shas(repo, after, identity) if sha not in seen]
             commits = _commits(repo, shas)
