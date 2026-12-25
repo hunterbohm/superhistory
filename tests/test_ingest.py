@@ -3,6 +3,7 @@ import dataclasses
 import fcntl
 import gc
 import io
+import itertools
 import json
 import logging
 import os
@@ -221,11 +222,28 @@ class RunUnitTest(IngestCase):
         self.assertIn("[masked]", row[5])
 
     def test_a_large_run_is_stored_complete_in_commit_sized_batches(self):
-        n = ingest.COMMIT_EVERY * 2 + 17
+        n = 417
         script = Script(events=[item(f"i{i}", f"body {i}", mark=float(i)) for i in range(n)])
-        self.run_unit(script)
+        with mock.patch.object(ingest, "COMMIT_SECONDS", 0):
+            self.run_unit(script)
         self.assertEqual(len(self.ids("fake")), n)
         self.assertEqual(self.mark("fake"), float(n - 1))
+
+    def test_what_is_read_so_far_is_found_while_a_long_read_goes_on(self):
+        reader = store.connect(os.path.join(self.tmp.name, "superhistory.sqlite"), readonly=True)
+        self.addCleanup(reader.close)
+        found = []
+
+        def slow(run):
+            for name in ("newest", "older", "oldest"):
+                found.append(len(search.search(reader, "zebra")))
+                yield item(name, f"zebra {name}")
+
+        script = Script()
+        script.source = dataclasses.replace(script.source, type=script.type._replace(extract=slow))
+        with mock.patch.object(ingest.time, "time", side_effect=itertools.count(1e9, 5)):  # each look at the clock is 5 s on
+            self.run_unit(script)
+        self.assertEqual(found, [0, 1, 2])
 
     def test_a_lone_surrogate_is_stored_not_fatal(self):
         self.run_unit(Script(events=[item("s", content="bad \ud800 text")]))
@@ -329,10 +347,11 @@ class RunTest(IngestCase):
         self.assertEqual(store.succeeded(self.db), [])
 
     def test_a_failure_after_a_commit_batch_converges_on_the_next_run(self):
-        n = ingest.COMMIT_EVERY + 50
+        n = 60
         events = [item(f"i{i}", f"body {i}", mark=float(i)) for i in range(n)]
-        script = Script("flaky", events=events[:ingest.COMMIT_EVERY + 10] + [RuntimeError("boom")])
-        self.assertEqual(self.run_all(script), 1)
+        script = Script("flaky", events=events[:20] + [RuntimeError("boom")])
+        with mock.patch.object(ingest, "COMMIT_SECONDS", 0):
+            self.assertEqual(self.run_all(script), 1)
         self.assertIsNone(self.mark("flaky"))
         script.events = events
         self.assertEqual(self.run_all(script), 0)

@@ -54,6 +54,9 @@ def _when(ts):
 def header(db, config):
     total = db.execute("SELECT count(*) FROM docs").fetchone()[0]
     last = store.last_ingest(db)
+    if not last and total:
+        return (f"{COMMAND}: {total:,} rows. The first ingest has not finished, so records are still missing. "
+                f"If none is running, run `{COMMAND} ingest`.")
     if not last:
         return f"{COMMAND}: {total:,} rows. Never ingested. Run `{COMMAND} ingest`."
     hours = _hours_since(last)

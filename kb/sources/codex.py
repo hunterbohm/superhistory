@@ -223,7 +223,7 @@ def render(paths, mark):
 
 
 def _candidates(roots, since):
-    """Segment paths per session, oldest first, for sessions touched after `since`.
+    """Segment paths per session, oldest first, for sessions touched after `since`, the newest session first.
 
     A session is one item however many files it spans. A file in both sessions/ and archived_sessions/ counts once,
     taking the newer copy.
@@ -243,9 +243,10 @@ def _candidates(roots, since):
                 segments = sessions.setdefault(m.group(1) if m else path, {})
                 if name not in segments or mtime > segments[name][0]:
                     segments[name] = (mtime, path)
-    for segments in sessions.values():
-        if since is None or max(mtime for mtime, _ in segments.values()) > since:
-            yield [segments[name][1] for name in sorted(segments)]
+    touched = {sid: max(mtime for mtime, _ in segments.values()) for sid, segments in sessions.items()}
+    for sid in sorted(touched, key=touched.get, reverse=True):
+        if since is None or touched[sid] > since:
+            yield [sessions[sid][name][1] for name in sorted(sessions[sid])]
 
 
 def extract(run):

@@ -126,6 +126,15 @@ class ReadingTest(ClaudeCodeCase):
         self.write("p/empty.jsonl", [{"type": "file-history-snapshot"}])
         self.assertEqual(self.items(), {})
 
+    def test_the_newest_session_is_read_first_and_the_newest_copy_of_one_in_two_folders_is_kept(self):
+        now = int(time.time())
+        for age in (3, 0, 4, 1, 2):
+            self.write(f"p{age % 2}/s{age}.jsonl", turns(f"s{age}", "a question"), mtime=now - age * 60)
+        self.write("p9/s0.jsonl", turns("s0", "an older copy"), mtime=now - 9 * 60)
+        read = [e for e in self.run_type() if isinstance(e, Item)]
+        self.assertEqual([e.source_id for e in read], ["s0", "s1", "s2", "s3", "s4"])
+        self.assertIn("a question", read[0].content)
+
     def test_only_main_session_files_are_read(self):
         self.write("p/real.jsonl", turns("real", "main session"))
         self.write("p/real/subagents/agent-1.jsonl", turns("sub", "subagent transcript"))
