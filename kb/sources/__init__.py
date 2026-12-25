@@ -113,14 +113,18 @@ class Excludes:
 
     def __init__(self, patterns):
         self.patterns = tuple(patterns)
-        self._names = [p for p in self.patterns if "/" not in p.strip("/")]
-        self._paths = [_path_regex(p.strip("/")) for p in self.patterns if "/" in p.strip("/")]
+        # One regex of each sort, asked once a part and once a key: a walk asks about every file in a folder, every run.
+        globs = [p.strip("/") for p in self.patterns]
+        names = [fnmatch.translate(g) for g in globs if "/" not in g]
+        paths = [_path_regex(g) for g in globs if "/" in g]
+        self._name = re.compile("|".join(names)).match if names else None
+        self._path = re.compile(rf"(?:{'|'.join(paths)})(?:/[\s\S]*)?").fullmatch if paths else None
 
     def __call__(self, key):
         parts = [part for part in key.split("/") if part]
-        if any(fnmatch.fnmatchcase(part, p.strip("/")) for part in parts for p in self._names):
+        if self._name and any(map(self._name, parts)):
             return True
-        return any(r.fullmatch("/".join(parts[:i])) for r in self._paths for i in range(1, len(parts) + 1))
+        return bool(self._path and parts and self._path("/".join(parts)))
 
 
 def home_key(path, home=None):
@@ -168,4 +172,4 @@ def _path_regex(pattern):
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile("".join(out))
+    return "".join(out)
