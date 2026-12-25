@@ -1,4 +1,5 @@
 """The security audit of PR 7 at e3008c7, one test class per finding, each built from the audit's own repro."""
+import collections
 import json
 import os
 import random
@@ -71,7 +72,34 @@ class Finding2MaskingIsStable(unittest.TestCase):
 
     def test_a_text_the_mask_never_settles_is_hidden_whole(self):
         with mock.patch.object(egress, "mask", lambda text: text + "x"):
-            self.assertEqual(egress.hide("a made-up note"), "[masked]")
+            self.assertEqual(egress.hide("a note no other test hides"), "[masked]")
+
+    def test_a_push_masks_each_text_once(self):
+        # A first push masked every field name, source and host again for each record, and each record twice: 5,201
+        # masking passes over 368 texts for 15 items.
+        world = World()
+        self.addCleanup(world.close)
+        a = world.computer("computer 1")
+        a.client.init(world.browser())
+        for n in range(4):
+            key = a.item("notes", f"n{n}", f"paragraph {n} of a long note\n" * 300, meta={"path": "n.md", "host": "laptop"})
+            put_summary(a.db, "notes", key, a.text("notes", key)["meta"]["hash"], [("atom", "Fact", f"fact {n}")])
+        read, mask = collections.Counter(), egress.mask
+        for clear in egress._CLEAR:
+            clear.clear()
+        with mock.patch.object(egress, "mask", lambda text: read.update([text]) or mask(text)):
+            self.assertEqual(a.sync().sent, 8)
+        self.assertEqual(max(read.values()), 1, read.most_common(3))
+
+    def test_what_is_kept_of_clear_texts_is_bounded_and_changes_no_answer(self):
+        texts = [f"note {n}" for n in range(9)] + ["password=Pw7xYzQ9mK2nL4pR", "a \u200b b"]
+        with mock.patch.object(egress, "KEPT", 3), mock.patch.object(egress, "_CLEAR", (set(), set())):
+            for _ in range(2):
+                self.assertEqual([egress.hide(t) for t in texts], [egress._hide(t, "\n\t\r", True, False)[0] for t in texts])
+                self.assertLessEqual(len(egress._CLEAR[0]), 3)
+            self.assertEqual(egress.hide("VRC1" + "A" * 32, headless=False), "[masked]")
+            bare = "000G 40R4 0M30 E209 185G R38E 1W81 24GK"
+            self.assertEqual((egress.hide(bare, headless=False), egress.hide(bare)), (bare, "[masked]"))
 
     def test_one_sync_signs_the_glued_token_once_and_it_never_leaves(self):
         world = World()
