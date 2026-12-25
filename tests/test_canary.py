@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -675,10 +676,9 @@ password = "cmd:echo {CANARY['cmdfail']} >&2; exit 3"
         with open(self.paths.config_file, "w") as fh:
             fh.write(kept)
         self.drive_hooks()
-        small = os.path.join(os.path.dirname(config.__file__), "sample_month")
+        small = pathlib.Path(config.__file__).parent / "sample_month"
         with mock.patch("kb.trial.month_dir", lambda: small):
-            self.kb("try")
-            self.kb("try", "--question", "q1")
+            self.assertEqual([self.kb("try"), self.kb("try", "--question", "q1")], [0, 0])
         shown = len(self.seen)
         for action in ("status", "on", "status", "off"):
             self.kb("schedule", action, "--command", os.path.join(self.bin, "superhistory"))
