@@ -17,9 +17,13 @@ How the split is made:
   the split is the same on every machine.
 
 A shard fails if any of its processes fails, or if the tests its processes ran are not the tests it was given.
+
+`--changed-since REF` leaves out the tests only the mask can change (only_the_mask) when nothing they use changed since
+REF. CI asks for it on a pull request alone: main and the nightly run every test.
 """
 import argparse
 import ast
+import functools
 import json
 import os
 import re
@@ -107,11 +111,11 @@ def _chain(cls):
     return [(c.__module__, c.__qualname__) for c in cls.__mro__ if _ours(c.__module__)]
 
 
-def _reads_clock(roots, chain):
-    """Whether any of roots, (module, qualified name) pairs, or anything they name reads a clock. A name is looked up
-    on the test's classes (chain), in the module that names it, as a function or class it imports from the tests
-    package, and as `module.name` for a module of the tests package it imports. Of another test class, only what is
-    used (`OtherTest.helper`) counts, not the whole class with its own timed tests."""
+def _reached(roots, chain):
+    """(module, qualified name, source) of each of roots, pairs of the first two, and of everything they name. A name
+    is looked up on the test's classes (chain), in the module that names it, as a function or class it imports from the
+    tests package, and as `module.name` for a module of the tests package it imports. Of another test class, only what
+    is used (`OtherTest.helper`) counts, not the whole class with its own timed tests."""
     seen, todo = set(), list(roots)
     while todo:
         module_name, qualname = node = todo.pop()
@@ -121,8 +125,7 @@ def _reads_clock(roots, chain):
         source = _definitions(module_name).get(qualname)
         if source is None:
             continue
-        if CLOCK.search(source):
-            return True
+        yield module_name, qualname, source
         module = sys.modules.get(module_name)
         for name in set(NAME.findall(source)):
             for owner, cq in chain:
@@ -142,7 +145,6 @@ def _reads_clock(roots, chain):
                 todo.append((other.__name__, attribute))
             elif _test_class(other):
                 todo += [(m, f"{cq}.{attribute}") for m, cq in _chain(other)]
-    return False
 
 
 def _test_class(obj):
@@ -152,17 +154,88 @@ def _test_class(obj):
 FIXTURES = ("setUp", "tearDown", "setUpClass", "tearDownClass")
 
 
-def timed(test):
-    """Whether the test reads a clock: its own code, a setUp or tearDown of its classes, or anything those name. A test
-    whose code cannot be found is timed when any of its classes reads a clock. A module that failed to import times
-    nothing."""
-    if failed_import(test):
-        return False
+def _code(test):
+    """(module, qualified name, source) of the test: its own code, a setUp or tearDown of its classes, and anything
+    those name. For a test whose code cannot be found, that of its classes whole."""
     chain = _chain(type(test))
     own = [(m, f"{cq}.{test._testMethodName}") for m, cq in chain if f"{cq}.{test._testMethodName}" in _definitions(m)]
-    if not own:
-        return _reads_clock(chain, chain)
-    return _reads_clock(own[:1] + [(m, f"{cq}.{f}") for m, cq in chain for f in FIXTURES], chain)
+    return _reached(own[:1] + [(m, f"{cq}.{f}") for m, cq in chain for f in FIXTURES] if own else chain, chain)
+
+
+def timed(test):
+    """Whether the test reads a clock. A module that failed to import times nothing."""
+    return not failed_import(test) and any(CLOCK.search(source) for _, _, source in _code(test))
+
+
+MASK = ("kb/__init__.py", "kb/mask.py", "kb/gitleaks.py")
+MASK_MODULES = ("kb", "kb.mask", "kb.gitleaks")
+# Code that may reach more than it names: another module of kb, a process, or a module or file found by its path.
+ELSEWHERE = re.compile(r"\bkb\.(?!mask\b|gitleaks\b)[a-z_]|\bfrom kb import (?!(?:mask|gitleaks)\b(?! *,))"
+                       r"|\bsubprocess\b|sys\.executable|run_cli|\bimport_module\b")
+BY_PATH = re.compile(r"spec_from_file|__file__|\bopen\(|read_text|\bPath\(")
+# These load an older mask from tests/fixtures under a constant's name, or hold code as text to mask. One left out of
+# the set, or renamed, only has more tests run.
+KNOWN = {"tests.speed._frozen_mask", "tests.test_mask_against_today._main", "tests.test_mask_speed._load",
+         "tests.test_mask_speed.SNIPPETS"}
+
+
+@functools.lru_cache(maxsize=None)
+def _imports(module_name):
+    """The modules of the tests package a module's file imports, at its top or inside a function."""
+    with open(sys.modules[module_name].__file__, encoding="utf-8") as fh:
+        nodes = [n for n in ast.walk(ast.parse(fh.read())) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    named = {f"{n.module}.{a.name}" if isinstance(n, ast.ImportFrom) else a.name for n in nodes for a in n.names}
+    named |= {n.module for n in nodes if isinstance(n, ast.ImportFrom)}
+    return {name for name in named if name in sys.modules and _ours(name)}
+
+
+def _with_imports(module_name):
+    """The module, and all of the tests package that it imports and they import."""
+    seen, todo = set(), [module_name]
+    while todo:
+        name = todo.pop()
+        if name not in seen:
+            seen.add(name)
+            todo += _imports(name)
+    return seen
+
+
+def only_the_mask(test):
+    """Whether kb/mask.py and kb/gitleaks.py are all of kb the test can run. A file it reads by its path must be one of
+    tests/fixtures, the older masks it is compared with."""
+    if failed_import(test):
+        return False
+    masks = False
+    for module_name, qualname, source in _code(test):
+        by_path = BY_PATH.search(source) and "fixtures" not in source and f"{module_name}.{qualname}" not in KNOWN
+        if by_path or ELSEWHERE.search(source):
+            return False
+        module = sys.modules.get(module_name)
+        for name in set(NAME.findall(source)):
+            used = getattr(module, name, None)
+            home = used.__name__ if isinstance(used, types.ModuleType) else getattr(used, "__module__", None)
+            if isinstance(home, str) and home.split(".")[0] == "kb":
+                if home not in MASK_MODULES:
+                    return False
+                masks = True
+    return masks
+
+
+def changed_since(ref):
+    return subprocess.check_output(["git", "diff", "--name-only", "--no-renames", ref, "HEAD"], cwd=ROOT,
+                                   universal_newlines=True).splitlines()
+
+
+def needed(tests, changed):
+    """The tests a change to these files can fail: all of them, less those of the mask alone when it left the mask, the
+    test files they are in or import, and what every test shares as they were."""
+    def shared(path):
+        return (path in MASK or path.startswith((".github/", "tests/fixtures/")) or path == "pyproject.toml"
+                or path.startswith("tests/") and not os.path.basename(path).startswith("test_"))
+    if any(shared(path) for path in changed):
+        return tests
+    touched = {path[:-3].replace("/", ".") for path in changed if path.endswith(".py")}
+    return [t for t in tests if not only_the_mask(t) or _with_imports(type(t).__module__) & touched]
 
 
 def load_timings(path=TIMINGS):
@@ -338,6 +411,8 @@ def main(argv=None):
     parser.add_argument("--shard", type=_shard, default=(1, 1), help="i/N: run the i-th of N shards (default 1/1)")
     parser.add_argument("--workers", type=int, default=4, help="processes at once for the untimed tests (default 4)")
     parser.add_argument("--list", action="store_true", help="print the split, for every shard, and run nothing")
+    parser.add_argument("--changed-since", metavar="REF",
+                        help="leave out the tests only the mask can change, when nothing they use changed since REF")
     parser.add_argument("--timings-from", nargs="+", metavar="LOG",
                         help="remake tests/timings.json from `unittest --durations 0` logs, and run nothing")
     args = parser.parse_args(argv)
@@ -345,7 +420,12 @@ def main(argv=None):
         print(f"{len(write_timings(args.timings_from, discover()))} tests in {TIMINGS}")
         return 0
     (i, n), workers = args.shard, max(1, args.workers)
-    shards = partition(units(discover(), load_timings()), n, workers)
+    tests = discover()
+    if args.changed_since:
+        kept = needed(tests, changed_since(args.changed_since))
+        print(f"{len(tests) - len(kept)} of {len(tests)} tests left out: only the mask can change them, and it has not")
+        tests = kept
+    shards = partition(units(tests, load_timings()), n, workers)
     if args.list:
         show(shards, workers)
         return 0
