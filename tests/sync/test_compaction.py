@@ -1,7 +1,9 @@
 import argparse
+import collections
 import contextlib
 import io
 import itertools
+import os
 import types
 import unittest
 import uuid
@@ -10,7 +12,7 @@ from unittest import mock
 from kb import store
 from kb.sync import cli
 from kb.sync import pack, records, relay, state
-from kb.sync.client import COMPACT_PACKS, MAX_PASSED, Frozen, missing_notice
+from kb.sync.client import COMPACT_PACKS, MAX_PASSED, PARTS, Frozen, missing_notice
 from kb.sync.keys import Refused
 
 from .support import EMAIL, World, put_item, rows
@@ -55,6 +57,80 @@ class CompactionTest(unittest.TestCase):
         self.assertFalse(c.has("notes", doomed), "a delete compacted away still reaches a computer that was behind")
         self.assertFalse(c.has("notes", b.key("stray")))
         self.assertTrue(c.has("notes", later) and c.has("git", kept))
+        self.assertEqual(rows(c.db), rows(a.db))
+
+    def snapshot_of_many_parts(self):
+        """A group whose first computer sent 12 notes and compacted them, one record a part, before the second took
+        any. Returns (a, c, {seq: times the relay was asked for that pack})."""
+        (a, c), _ = self.world.group("computer 1", "computer 2")
+        for n in range(12):
+            a.item("notes", f"n{n}", f"made-up words {n}")
+        a.sync()
+        with mock.patch("kb.sync.client.PACK_BUDGET", 1):
+            self.assertTrue(a.client.compact())
+        asked = collections.Counter()
+
+        def count(method, path, headers):
+            if method == "GET" and path.startswith("/sync/packs/"):
+                asked[int(path.rsplit("/", 1)[1])] += 1
+        self.world.fake.before(count)
+        return a, c, asked
+
+    def drop(self, when):
+        """The relay drops each request for a pack while `when()`, asked before each one, is true."""
+        def hook(method, path, headers):
+            if method == "GET" and path.startswith("/sync/packs/") and when():
+                raise relay.TransportError("dropped")
+        self.world.fake.before(hook)
+
+    def parts_kept(self, comp):
+        return [os.path.join(comp.client.paths.sync, name) for name in os.listdir(comp.client.paths.sync)
+                if name.startswith(PARTS)]
+
+    def test_a_snapshot_cut_off_by_dropped_requests_goes_on_where_it_stopped(self):
+        a, c, asked = self.snapshot_of_many_parts()
+        self.drop(lambda: sum(asked.values()) % 5 == 0)
+        dropped = 0
+        for _ in range(8):
+            try:
+                self.assertIsNone(c.sync().stalled)
+                break
+            except relay.TransportError:
+                dropped += 1
+                (folder,) = self.parts_kept(c)
+                self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+                for name in os.listdir(folder):
+                    with open(os.path.join(folder, name), "rb") as fh:
+                        self.assertTrue(fh.read().startswith(b"age-encryption.org/"), "kept sealed, as the relay served it")
+        else:
+            self.fail("the snapshot never arrived")
+        self.assertGreater(dropped, 1)
+        parts = [p["seq"] for p in self.world.fake.group(EMAIL).packs if p["snapshot_id"]]
+        self.assertGreater(len(parts), 10)
+        self.assertLessEqual(sum(asked[seq] for seq in parts), len(parts) + dropped, "no part that arrived is asked again")
+        self.assertEqual(rows(c.db), rows(a.db))
+        self.assertEqual(self.parts_kept(c), [])
+
+    def test_a_kept_part_that_does_not_open_is_asked_for_again(self):
+        a, c, asked = self.snapshot_of_many_parts()
+        self.drop(lambda: sum(asked.values()) == 9)
+        with self.assertRaises(relay.TransportError):
+            c.sync()
+        (folder,) = self.parts_kept(c)
+        cut, *others = sorted(os.listdir(folder))
+        self.assertEqual(len(others), 7)
+        with open(os.path.join(folder, cut), "r+b") as fh:
+            fh.truncate(100)
+        self.assertIsNone(c.sync().stalled)
+        self.assertEqual([asked[int(cut)], *{asked[int(name)] for name in others}], [2, 1])
+        self.assertEqual(rows(c.db), rows(a.db))
+
+    def test_a_refused_snapshot_leaves_no_part_behind(self):
+        a, c, _ = self.snapshot_of_many_parts()
+        with mock.patch.object(pack, "verify", return_value=False):
+            self.assertIn("signature", c.sync().stalled)
+        self.assertEqual(self.parts_kept(c), [])
+        self.assertIsNone(c.sync().stalled)
         self.assertEqual(rows(c.db), rows(a.db))
 
     def test_many_small_packs_make_a_compaction_due_whatever_their_bytes(self):

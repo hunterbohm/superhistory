@@ -6,6 +6,7 @@ import functools
 import hashlib
 import logging
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from .keys import Refused
 from .login import NotSignedIn, Paths, approve, signed_in
 
 DAY_MS = 86_400_000
+PARTS = "snapshot-"  # and its id: the folder in sync/ that keeps a snapshot's parts until it is taken
 PACK_BUDGET = 2 << 20
 # With no snapshot yet, "twice the snapshot" is zero; wait for this much before the first size-driven compaction.
 COMPACT_FLOOR = 1 << 20
@@ -722,13 +724,37 @@ class SyncClient:
             raise Refused("pack from a device not in the roster")
         return entry
 
-    def _open(self, p):
-        """Check 1: the pack opens with the key for its epoch, and its header names the same epoch."""
+    def _open(self, p, blob=None):
+        """Check 1: the pack opens with the key for its epoch, and its header names the same epoch. `blob` is the pack
+        as the relay served it, asked of the relay unless given."""
         identity = self._identity(p["epoch"])
-        pk = pack.parse(keys.open_with([identity], self.relay.pack(p["seq"])), inflate=False)
+        pk = pack.parse(keys.open_with([identity], self.relay.pack(p["seq"]) if blob is None else blob), inflate=False)
         if pk.header["epoch"] != p["epoch"]:
             raise Refused("pack epoch does not match its header")
         return pk
+
+    def _open_part(self, snapshot_id, p):
+        """_open() a snapshot part, kept on this computer as the relay served it, sealed, until the snapshot is taken or
+        refused. A computer may trust no part before it has them all, so without this one request that fails near the
+        end of a large snapshot made the next sync ask for all of it again."""
+        folder = os.path.join(self.paths.sync, PARTS + snapshot_id)
+        path = os.path.join(folder, str(p["seq"]))
+        with contextlib.suppress(OSError, Refused):  # not kept, or cut short as the computer stopped
+            with open(path, "rb") as fh:
+                return self._open(p, fh.read())
+        blob = self.relay.pack(p["seq"])
+        pk = self._open(p, blob)
+        with contextlib.suppress(OSError):  # a full disk: the pull goes on without keeping it
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            keys.write_private(path, blob)
+        return pk
+
+    def _drop_parts(self, but=None):
+        """Delete the parts kept of every snapshot except `but`."""
+        with contextlib.suppress(OSError):
+            for name in os.listdir(self.paths.sync):
+                if name.startswith(PARTS) and name != f"{PARTS}{but}":
+                    shutil.rmtree(os.path.join(self.paths.sync, name), ignore_errors=True)
 
     def _signed(self, pk, entry):
         if pk.is_part:
@@ -894,6 +920,7 @@ class SyncClient:
             state.put(self.db, "adopting", False)
             state.put(self.db, "problem", None)
             state.put(self.db, "missing", unserved)
+        self._drop_parts()
         try:
             self.relay.applied(cursor)
         except relay.RelayError:
@@ -977,9 +1004,19 @@ class SyncClient:
         never deletes what this computer applied past it, and a pull that reaches packs past a compaction still gets
         what was compacted. The one snapshot refused is a fork: a different pack at the same place in an author's
         chain."""
+        self._drop_parts(but=snap["id"])
+        try:
+            skipped = self._take_snapshot(snap, adopting)
+        except Refused:
+            self._drop_parts()  # a part kept may be why, so the next sync asks the relay for them all
+            raise
+        self._drop_parts()
+        return skipped
+
+    def _take_snapshot(self, snap, adopting):
         listed, parts = self.relay.snapshot_parts(snap["id"]), []
         for p in listed:
-            pk = self._open(p)
+            pk = self._open_part(snap["id"], p)
             if not pk.is_part or pk.header["snapshot"]["id"] != snap["id"]:
                 raise Refused("snapshot part id does not match")
             if len(listed) != pk.header["snapshot"]["parts"]:  # before any more is fetched
