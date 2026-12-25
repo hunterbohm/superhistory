@@ -1,3 +1,4 @@
+import contextlib
 import json
 import math
 import re
@@ -47,10 +48,11 @@ CANDIDATES = 60
 # scored even when hundreds of sessions repeat the search's words and fill the other lists. A note at a place in it
 # counts as a raw row at that place would, unless it already ranks better in the other lists.
 NOTE_CANDIDATES = 20
-# Rows a search scores before it groups them by item. A common word like "test" can match a third of a store's rows,
-# and reading each one's item took up to 3.5 s on a 440,000-row store; the top 3,000 held every full list in 400
-# real lookups.
-TOP_ROWS = 3000
+# A common word like "test" can match a third of a store's rows, and reading each one's item took up to 3.5 s on a
+# 440,000-row store. So the matches are read best first, FIRST_ROWS and then twice as many each time, until every list is
+# full; when TOP_ROWS do not fill them, all are read at once.
+FIRST_ROWS = 4000
+TOP_ROWS = 28000
 # The longest passage FTS5's snippet() gives: the stretch of a record where its matching words cluster.
 EXCERPT_TOKENS = 64
 # The short snippet with its matches in brackets, then the excerpt with them marked for excerpt() to cut around.
@@ -94,19 +96,40 @@ def _ranked(db, match, after, sources, n, before=None, notes=(), note_n=0, exclu
     """Best-first row ids for the summary list (doc, segment and atom rows), the raw list, and the notes list (rows of
     any kind from the sources named in `notes`, `note_n` places), one per item in each, so one long session can't fill
     a list. One full-text match feeds all three: scoring every matching row is most of a search's time."""
-    best = db.execute("SELECT rowid, bm25(docs_fts, 4.0, 1.0) AS score FROM docs_fts WHERE docs_fts MATCH ? "
-                      "ORDER BY score, rowid LIMIT ?", (match, TOP_ROWS + 1)).fetchall()
-    # Exact when every list fills from the best rows: an item with no row among them scores below every item with one.
-    # A tie across the cut would make "the best rows" ambiguous, so it counts as not filling.
-    if len(best) <= TOP_ROWS or best[TOP_ROWS - 1][1] != best[TOP_ROWS][1]:
-        # json_extract, not ->>, which needs SQLite 3.38 (Ubuntu 22.04's Python has 3.37).
-        rows = "SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS score FROM json_each(?)"
-        lists = _grouped(db, rows, json.dumps(best[:TOP_ROWS]), after, sources, n, before, notes, note_n,
-                         exclude_sources)
-        if len(best) <= TOP_ROWS or (min(map(len, lists[:2])) >= n and (not notes or len(lists[2]) >= note_n)):
+    whole = "SELECT rowid AS id, bm25(docs_fts, 4.0, 1.0) AS score FROM docs_fts WHERE docs_fts MATCH ?"
+    # A time or a source named leaves few rows to choose from, spread over all the matches.
+    if not (after or before or sources):
+        lists = _from_the_top(db, match, n, notes, note_n, exclude_sources)
+        if lists:
             return lists
-    rows = "SELECT rowid AS id, bm25(docs_fts, 4.0, 1.0) AS score FROM docs_fts WHERE docs_fts MATCH ?"
-    return _grouped(db, rows, match, after, sources, n, before, notes, note_n, exclude_sources)
+    return _grouped(db, whole, match, after, sources, n, before, notes, note_n, exclude_sources)
+
+
+def _from_the_top(db, match, n, notes, note_n, exclude_sources):
+    """_grouped()'s lists read off the matching rows best first, ties by row id as there, or None when TOP_ROWS of them
+    do not fill every list: an item's first row is its best, so a full list needs no later row."""
+    # CROSS JOIN keeps the rows first and in their order, as in _grouped().
+    sql = f"SELECT d.id, d.kind, d.source, d.source_id FROM json_each(?) r CROSS JOIN docs d {store.by_id(db)} ON d.id = r.value"
+    lists, seen = ([], [], []), (set(), set(), set())
+    places, excluded = (n, n, note_n if notes else 0), set(exclude_sources)
+    kinds = {"doc": 0, "raw": 1, **dict.fromkeys(SUMMARY_KINDS, 0)}
+    with contextlib.closing(db.execute("SELECT rowid, bm25(docs_fts, 4.0, 1.0) AS score FROM docs_fts "
+                                       "WHERE docs_fts MATCH ? ORDER BY score, rowid", (match,))) as best:
+        read, size = 0, FIRST_ROWS
+        while read < TOP_ROWS:
+            ids = [rid for rid, _ in best.fetchmany(size)]
+            for rid, kind, source, source_id in db.execute(sql, (json.dumps(ids),)):
+                if kind not in kinds or source in excluded:
+                    continue
+                lanes = (kinds[kind], 2) if source in notes and _kept_path(source_id) else (kinds[kind],)
+                for lane in lanes:
+                    if len(lists[lane]) < places[lane] and (source, source_id) not in seen[lane]:
+                        seen[lane].add((source, source_id))
+                        lists[lane].append(rid)
+            if len(ids) < size or all(len(found) >= most for found, most in zip(lists, places)):
+                return lists
+            read, size = read + size, size * 2
+    return None
 
 
 def _grouped(db, rows, rows_arg, after, sources, n, before, notes=(), note_n=0, exclude_sources=()):
@@ -175,12 +198,14 @@ def _stale_rows(db, match, rows):
     for src, sid in sorted(marked):
         atoms = db.execute("SELECT id, source, source_id, kind, content FROM docs WHERE source=? AND source_id=? "
                            "AND kind='atom'", (src, sid)).fetchall()
+        # Hidden first, as few of a session's decisions are: FTS5 runs the match again for each row id it is given.
+        out = decisions.hidden(db, atoms)
         matching = {i for (i,) in db.execute(
-            f"SELECT rowid FROM docs_fts WHERE docs_fts MATCH ? AND rowid IN ({','.join('?' * len(atoms))})",
-            (match, *[a[0] for a in atoms]))} if atoms else set()
+            f"SELECT rowid FROM docs_fts WHERE docs_fts MATCH ? AND rowid IN ({','.join('?' * len(out))})",
+            (match, *out))} if out else set()
         texts = {a[0]: a[4] for a in atoms}
         olds = []
-        for rid, by in decisions.hidden(db, [a for a in atoms if a[0] in matching]).items():
+        for rid, by in ((rid, by) for rid, by in out.items() if rid in matching):
             new = None if by == "rejected" else decisions._find(db, by)
             if by == "rejected" or new:
                 olds.append((decisions.terms(texts[rid]), new))
