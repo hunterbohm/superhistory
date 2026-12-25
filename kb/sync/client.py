@@ -1124,13 +1124,23 @@ class SyncClient:
             raise SyncError("A new or rebuilt store must pull to the head before its first push, and the pull stopped.")
         self._reclaim_outbox()
         sent = self._upload_pending()
-        changed = records.changes(self.db, self.prefix)
-        if changed:
+        checked = self._ids_checked()
+        changed = records.changes(self.db, self.prefix, checked)
+        if changed or not checked:
             with state.tx(self.db):
                 records.stage(self.db, changed, self._now_ms())
+                if not checked:
+                    state.put(self.db, "ids_checked", [*records.id_rules(self.prefix), self._now_ms()])
         while self._sign_next():
             sent += self._upload_pending()
         return sent
+
+    def _ids_checked(self):
+        """Whether a push within the last day checked the id of everything sent, by the rules of today: an id a newer
+        mask refuses is withdrawn from the other computers. Once a day they are all checked again, whatever this says,
+        since rows can come to name an id's parts otherwise than when it was sent (kb.store.item_names)."""
+        *rules, at = state.get(self.db, "ids_checked", [None])
+        return rules == records.id_rules(self.prefix) and 0 <= self._now_ms() - at < DAY_MS
 
     def _reclaim_outbox(self):
         """A store kept through a removal and a new join can still hold packs its earlier device signed and never sent,
@@ -1554,7 +1564,7 @@ class SyncClient:
         self._seal_allowed()
         if self.pull().stalled or state.count_parked(self.db) or state.count_outbox(self.db):
             return False
-        if records.changes(self.db, self.prefix):
+        if records.changes(self.db, self.prefix, self._ids_checked()):
             return False  # a snapshot holds the store as it is, so an edit not sent yet would arrive under its old version
         self._seal_allowed()  # a removal can land during the pull, so the app is asked again before the snapshot is sealed
         st = self.relay.state()

@@ -10,8 +10,8 @@ import re
 from datetime import datetime
 
 from . import egress, keys, state
-from .. import ids, store
-from ..mask import KEY_WORD
+from .. import __version__, ids, store
+from ..mask import KEY_WORD, VERSION
 
 # The rows whose source_id `kb.ids.owner` gives to one install: "<id>", "<id>:..." and "<id>@<host>:...". Its arguments
 # come from `owned_args`, and the bare "<id>" term is there only so this agrees with `kb.ids.owner` exactly.
@@ -376,27 +376,46 @@ def read_mark(db, source, source_id, by):
     return {"by": by, "new": [row[0], row[1]] if row and row[0] is not None else None, "at": row[2] if row else ""}
 
 
-def _own_digests(db, own):
-    out = {}
-    for s, i, h, host in db.execute("SELECT source, source_id, json_extract(metadata, '$.hash'), "
-                                    "json_extract(metadata, '$.host') FROM docs "
-                                    f"WHERE kind IN ('doc','raw') AND {OWNED} GROUP BY source, source_id",
-                                    owned_args(own)):
-        if not holds_secret(s) and not id_holds_secret(i, host) and not _kb_refuses(db, s, i):
-            out[("item", s, i, "")] = h
+def id_rules(own):
+    """What decides, besides an item's own rows, whether its id may leave: whose items are read, and this version's
+    mask and rules."""
+    return [own, VERSION, __version__]
+
+
+# A row of docs keeps its metadata after its text, so asking every row for it reads the whole store. Both find their rows
+# from an index that holds no text: the first row of each item (what read_item takes the metadata from), and the
+# summary rows.
+ITEM_DIGESTS = f"""SELECT source, source_id, json_extract(metadata, '$.hash'), json_extract(metadata, '$.host') FROM docs
+WHERE id IN (SELECT min(id) FROM docs WHERE kind IN ('doc','raw') AND {OWNED} GROUP BY source, source_id)"""
+SUMMARY_ROWS = f"""SELECT source, source_id, kind, ts, title, content, metadata FROM docs
+WHERE id IN (SELECT id FROM docs WHERE kind IN ('segment','atom') AND {OWNED}) ORDER BY id"""
+
+
+def _own_digests(db, own, passed=None):
+    """{key: digest} of every item, summary and mark of this computer that may leave it. The checks that an id holds no
+    secret take about two milliseconds an item, so a key whose digest in `passed` is the one it has now skips them."""
+    out, passed, new = {}, passed or {}, object()
+    for s, i, h, host in db.execute(ITEM_DIGESTS, owned_args(own)):
+        key = ("item", s, i, "")
+        if passed.get(key, new) == h or (
+                not holds_secret(s) and not id_holds_secret(i, host) and not _kb_refuses(db, s, i)):
+            out[key] = h
     grouped = {}
-    for s, i, *row in db.execute("SELECT source, source_id, kind, ts, title, content, metadata FROM docs "
-                                 f"WHERE kind IN ('segment','atom') AND {OWNED} ORDER BY id", owned_args(own)):
+    for s, i, *row in db.execute(SUMMARY_ROWS, owned_args(own)):
         grouped.setdefault((s, i), []).append(row)
     for (s, i), rows in grouped.items():
-        if not holds_secret(s) and not id_holds_secret(i) and not _kb_refuses(db, s, i):
-            out[("summary", s, i, "")] = summary_digest(_summary_rows(rows))
+        key, digest = ("summary", s, i, ""), summary_digest(_summary_rows(rows))
+        if passed.get(key, new) == digest or (
+                not holds_secret(s) and not id_holds_secret(i) and not _kb_refuses(db, s, i)):
+            out[key] = digest
     for s, i, ns, ni, at in db.execute("SELECT source, source_id, new_source, new_source_id, at FROM supersedes "
                                        "WHERE marked_by=?", (own,)):
+        key, digest = ("supersede", s, i, own), mark_digest([ns, ni] if ns is not None else None, at)
         # Every receiver refuses a record about an item no install owns, and would stall on it.
-        if (has_owner(i) and not holds_secret(s, ns) and not id_holds_secret(i) and not id_holds_secret(ni)
+        if passed.get(key, new) == digest or (
+                has_owner(i) and not holds_secret(s, ns) and not id_holds_secret(i) and not id_holds_secret(ni)
                 and not _kb_refuses(db, s, i)):
-            out[("supersede", s, i, own)] = mark_digest([ns, ni] if ns is not None else None, at)
+            out[key] = digest
     return out
 
 
@@ -404,16 +423,16 @@ _READ = {"item": lambda db, s, i, m: read_item(db, s, i), "summary": lambda db, 
          "supersede": read_mark}
 
 
-def changes(db, own):
+def changes(db, own, checked=False):
     """Every own item, summary and mark that differs from what sync_sent says went out, as (key, record or None,
-    digest or None).
+    digest or None). With `checked`, the ids of what went out as it is now are not checked for a secret again.
 
     Read in one transaction. Records carry v=0 until the caller gives them versions.
     """
     db.execute("BEGIN")
     try:
         sent = {k: d for k, d in state.sent(db).items() if (k[3] if k[0] == "supersede" else ids.owner(k[2])) == own}
-        now = _own_digests(db, own)
+        now = _own_digests(db, own, sent if checked else None)
         out = []
         for key, digest in now.items():
             if sent.get(key) != digest:
