@@ -89,7 +89,7 @@ superhistory ingest
 superhistory stats
 ```
 
-The first read can take hours on a long history, and it is safe to run again. Search works meanwhile: Claude Code and Codex sessions are read newest first, so the latest ones are found within seconds. If your shell times out, run it in the background with its output in a file and look at `superhistory stats` meanwhile. `stats` shows the rows per source and any source that failed; report a failure with its message.
+The first read can take many minutes on a long history, and it is safe to run again. If your shell times out, run it in the background with its output in a file and look at `superhistory stats` meanwhile. `stats` shows the rows per source and any source that failed; report a failure with its message.
 
 Ask the person for a word they know is in something they read, then run `superhistory search "that word"`. A hit prints its text and a number: `superhistory get NUMBER` prints the whole record. If nothing is found, say so and show `stats`.
 

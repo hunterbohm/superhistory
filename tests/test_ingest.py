@@ -349,11 +349,22 @@ class RunTest(IngestCase):
     def test_a_failure_after_a_commit_batch_converges_on_the_next_run(self):
         n = 60
         events = [item(f"i{i}", f"body {i}", mark=float(i)) for i in range(n)]
-        script = Script("flaky", events=events[:20] + [RuntimeError("boom")])
-        with mock.patch.object(ingest, "COMMIT_SECONDS", 0):
+        clock = [1e9]
+
+        def fails(run):
+            for event in events[:15]:
+                clock[0] += 0.25
+                yield event
+            raise RuntimeError("boom")
+
+        script = Script("flaky")
+        read_all, script.source = script.source, dataclasses.replace(
+            script.source, type=script.type._replace(extract=fails))
+        with mock.patch.object(ingest.time, "time", side_effect=lambda: clock[0]):
             self.assertEqual(self.run_all(script), 1)
+        self.assertEqual(len(self.ids("flaky")), 8)  # kept after 2 seconds; the seven after them were not
         self.assertIsNone(self.mark("flaky"))
-        script.events = events
+        script.source, script.events = read_all, events
         self.assertEqual(self.run_all(script), 0)
         self.assertEqual(len(self.ids("flaky")), n)
         self.assertEqual(self.db.execute("SELECT count(*) FROM docs WHERE source='flaky'").fetchone()[0], n)

@@ -14,7 +14,8 @@ from kb.mask import holds_secret, id_names, mask, masked_log, secret_in_id
 from kb.remote import HostAway, InterruptedRead, SshReader, indexed_memo
 from kb.sources import Excludes, Gone, Item, Progress, Run
 
-# How long items read may wait to be stored for good, in seconds, so a search finds them while a long read goes on.
+# An item read is stored for good once this many seconds passed since the last time, so a search finds it while a long
+# read goes on.
 COMMIT_SECONDS = 2
 # How long one ingest spends masking older rows again; the rest wait for the next ingest, read masked meanwhile.
 REMASK_SECONDS = 60
