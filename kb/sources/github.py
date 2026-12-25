@@ -1,7 +1,8 @@
 """GitHub issues and pull requests the user is involved in, read with the `gh` CLI: one item per thread.
 
 An item holds the description and every comment and submitted review, so a thread updated later is read again
-whole and replaces the stored one. The search API returns at most SEARCH_CAP results per query and allows about
+whole and replaces the stored one. A thread the search lists under the time it is stored under is not read again.
+The search API returns at most SEARCH_CAP results per query and allows about
 30 requests a minute, so a run searches SPAN_DAYS windows, splits a window that fills a search, and paces the
 searches to SEARCH_PER_MINUTE.
 
@@ -162,15 +163,20 @@ def extract(run):
     now = time.time()
     options = run.options
     start = now - options.window_days * DAY if run.since is None else run.since - OVERLAP
-    hits = [h for h in _hits(options, start, now) if not run.excludes(h.repo)]
+    listed = [h for h in _hits(options, start, now) if not run.excludes(h.repo)]
+    # The overlap lists the newest thread again on every run, and in a busy hour each of its threads four times. A run
+    # with no watermark, the first or the one after a change of settings, reads every thread.
+    hits = [h for h in listed if run.since is None or run.stored(h.source_id) != iso(h.epoch)]
     pool = ThreadPoolExecutor(FETCH_WORKERS)
     try:
         for thread in pool.map(lambda hit: _thread(options, hit), hits):
             yield _render(thread)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    if not hits:
+    if not listed:
         yield Progress(now)
+    elif hits[-1:] != listed[-1:]:
+        yield Progress(listed[-1].epoch)
 
 
 def _account(options):
