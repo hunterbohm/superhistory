@@ -87,6 +87,22 @@ class ExcludesTest(unittest.TestCase):
         self.assertFalse(skip("anything/at/all.md"))
         self.assertFalse(skip(""))
 
+    def test_a_slash_pattern_covers_everything_under_a_folder_and_never_the_empty_key(self):
+        skip = Excludes(["Journal/20*", "**/**"])
+        self.assertFalse(skip(""))
+        skip = Excludes(["Journal/20*", "Inbox/raw"])
+        self.assertTrue(skip("Journal/2025/a/b/c/d.md"))
+        self.assertTrue(skip("Inbox/raw/two\nlines/x.md"))
+        self.assertFalse(skip("Inbox/rawer/x.md"))
+
+    def test_a_key_costs_one_question_however_deep_it_lies(self):
+        skip = Excludes(["Journal/2025", "Archive/**/old"])
+        asked = []
+        real = skip._path
+        skip._path = lambda path: asked.append(path) or real(path)
+        skip("a/b/c/d/e/f.md")
+        self.assertEqual(asked, ["a/b/c/d/e/f.md"])
+
 
 class NotesCase(unittest.TestCase):
     def setUp(self):
