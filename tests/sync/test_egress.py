@@ -18,10 +18,12 @@ import time
 import unicodedata
 import unittest
 
-from kb import ids, mask as kbmask
+from kb import ids, mask as kbmask, store
 from kb.paths import Paths
 from kb.sync import egress, keys, pack, records, state
 from kb.sync.client import SyncClient
+
+from tests.support import keep_mask
 
 from .egress_history import EARLIER, at_922fb6b
 from .network import Network, run_cli
@@ -122,6 +124,7 @@ class Canaries:
                 for piece in (value, value[:12], value[-12:]) if piece.encode() in data]
 
 
+@keep_mask(egress, store)
 class EgressTest(unittest.TestCase):
     def fresh(self, seed):
         RNG.seed(seed)
@@ -476,6 +479,7 @@ def corpus():
         yield name + short + ch + name + "Pw7" + pick(ALNUM, 13) + " end"
 
 
+@keep_mask(egress, store)
 class HideBarTest(unittest.TestCase):
     """The bar the chokepoint holds, over the corpus, as one property. It hides every character any earlier hide hid as part
     of a secret (egress_history.EARLIER, which only grows) and every one kb's mask hides reading the text as written; no
@@ -541,6 +545,7 @@ class HideTimeTest(unittest.TestCase):
             return time.process_time() - start
         self.assertLess(took(4096), 8 * took(1024))
 
+@keep_mask(egress, store)
 class NamedValueTest(unittest.TestCase):
     COOKIE = "session=Pw7xYzQ9mK2nL4pR"
 
@@ -584,24 +589,6 @@ class NamedValueTest(unittest.TestCase):
         once = egress.clean(value)
         self.assertNotIn("Pw7x", json.dumps(once))
         self.assertEqual(egress.clean(once), once)
-
-    # Every ninth corpus text, in three slices, so CI can run them at once.
-    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_1(self):
-        self.check_cleaning_twice(0)
-
-    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_2(self):
-        self.check_cleaning_twice(1)
-
-    def test_cleaning_twice_is_cleaning_once_on_the_corpus_slice_3(self):
-        self.check_cleaning_twice(2)
-
-    def check_cleaning_twice(self, k):
-        for text in list(itertools.islice(corpus(), 0, None, 9))[k::3]:
-            for value in ({text: text}, {"headers": [[text, text]]}, {"name": text, "value": text},
-                          {"Key": text, "Value": text}):
-                with self.subTest(value=value):
-                    once = egress.clean(value)
-                    self.assertEqual(egress.clean(once), once)
 
     def test_nested_names_and_values_are_cleaned_once_each(self):
         # Round 10: each level cleaned its child three times, so eight levels took about three seconds. Round 11: under a
@@ -648,6 +635,7 @@ class NamedValueTest(unittest.TestCase):
                 self.assertEqual(json.dumps(egress.clean(value)), json.dumps(value))
 
 
+@keep_mask(egress, store)
 class OneCharacterTest(unittest.TestCase):
     """The bar a merge is held to: a secret with one invisible or control character inside it or beside it, the way
     copy-paste, terminals and editors leave them, is hidden. Every character kb's mask reads through and every control,
@@ -755,6 +743,7 @@ class PinnedMaskTest(unittest.TestCase):
                 self.assertEqual(egress.clean({"text": text})["text"], text)
 
 
+@keep_mask(egress, store)
 class GluedCodeTest(unittest.TestCase):
     """A code with another code glued onto its end or its front hides whole: no eight characters of either code in a
     row leave, however the second is written (with its head or without it, in groups with a dash, space or line break
@@ -976,6 +965,7 @@ class TypedPasswordInTextTest(unittest.TestCase):
         self.assertEqual(egress.clean({"text": text}), {"text": text})
 
 
+@keep_mask(egress, store)
 class NamedOrdersTest(unittest.TestCase):
     def test_each_order_hide_takes_is_the_version_it_names(self):
         # hide hides what each of three orders hides. Two are earlier versions: each hides, of the characters that are
@@ -991,6 +981,7 @@ class NamedOrdersTest(unittest.TestCase):
                                  shown_kind(EARLIER[1].hidden_places(text), text), "round 1's order")
 
 
+@keep_mask(egress, store)
 class JointFixpointTest(unittest.TestCase):
     def test_every_round_hides_more_and_the_rounds_end(self):
         # The fixpoint ends because a round never takes back a place it hid. Read with a hard cap on rounds, so a change

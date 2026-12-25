@@ -8,11 +8,13 @@ every label of its field is on the short list (_harmless_labels), and a field wi
 """
 import json
 import random
+import sys
 import unittest
 
 from kb import mask as masking
 from kb.mask import mask, typed_secrets
 from kb.sync import egress
+from tests.support import keep_mask
 from tests.test_gate9 import READERS, stored, tool_call
 
 # Made up, none a real secret. Each is longer than a word of the text around it, so a value shows where it is found.
@@ -187,6 +189,7 @@ class FailClosedAtIngestTest(unittest.TestCase):
             self.assertIn("pelican plan", text)
 
 
+@keep_mask(egress, sys.modules[__name__])
 class FailClosedInTextTest(unittest.TestCase):
     def test_a_value_typed_under_any_label_but_a_harmless_one_is_hidden_in_every_form(self):
         r = random.Random("typed-fields:forms")
@@ -198,9 +201,10 @@ class FailClosedInTextTest(unittest.TestCase):
                     if (k + len(name) + len(form)) % 3:
                         continue  # each tool and each form meets a third of the labels
                     with self.subTest(label=label, name=name, field=field, form=form):
-                        for out in (mask(text), egress.hide(text)):
-                            self.assertFalse(shows(out, value))
-                        self.assertEqual(mask(mask(text)), mask(text), "masking again changes nothing")
+                        out = mask(text)
+                        self.assertFalse(shows(out, value))
+                        self.assertFalse(shows(egress.hide(text), value))
+                        self.assertEqual(mask(out), out, "masking again changes nothing")
 
     def test_every_value_and_every_field_name_under_a_label_the_list_misses(self):
         for label in ("Auth code", "Backup code", "Reset code", "Pass phrase", "Security answer", "Zorblax"):

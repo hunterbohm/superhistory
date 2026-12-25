@@ -13,7 +13,9 @@ import unittest
 
 from kb import ids
 from kb.paths import Paths
-from kb.sync import keys, login, relay
+from kb import cli, config, store
+from kb.sync import egress, keys, login, relay, roster
+from tests.support import keep_mask
 
 from .network import Network, run_cli
 from .support import connect, put_item, store_path
@@ -62,6 +64,7 @@ def holds(value, path):
         return False
 
 
+@keep_mask(cli, config, egress, login, roster, store)
 class HostileServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="superhistory-hostile-")
@@ -115,7 +118,9 @@ class HostileServerTest(unittest.TestCase):
         found += ["prints a token whole after an invisible character went"] if TOKEN in out else []
         if not shown_on_purpose:
             found += [f"prints {word}" for word in (MARKER, WORD, "IGNORE PREVIOUS") if word in out]
-        for folder, _, names in os.walk(self.tmp):
+        for folder, dirs, names in os.walk(self.tmp):
+            if folder == self.tmp:
+                dirs.remove("pristine")  # no command is given it
             for name in names:
                 with open(os.path.join(folder, name), "rb") as f:
                     if MARKER.encode() in f.read():

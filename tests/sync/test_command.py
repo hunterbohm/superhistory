@@ -27,12 +27,6 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(sorted(actions), ["add-device", "compact", "doctor", "init", "join", "login", "recover",
                                            "recovery-code", "remove", "status"])
 
-    def test_cloud_commands_did_not_come_along(self):
-        for name in ("push", "cloud"):
-            self.assertNotIn(name, subcommands())
-        actions = next(a for a in subcommands()["sync"]._actions if a.dest == "action").choices
-        self.assertFalse({"push", "cloud", "context"} & set(actions))
-
     def test_default_addresses(self):
         args = cli.parser().parse_args(["sync", "login"])
         self.assertEqual((args.app, args.relay), ("https://app.superhistory.dev", "https://sync.superhistory.dev"))

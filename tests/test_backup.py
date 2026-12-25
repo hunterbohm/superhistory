@@ -26,7 +26,7 @@ def month_store():
         tmp = tempfile.TemporaryDirectory()
         unittest.addModuleCleanup(tmp.cleanup)
         db = store.connect(Path(tmp.name) / "superhistory.sqlite")
-        _month["items"] = trial.load(db, trial.month_dir())
+        _month["items"] = trial.load(db, Path(trial.__file__).parent / "sample_month")
         db.close()
         _month["path"] = Path(tmp.name) / "superhistory.sqlite"
     return _month["path"], _month["items"]

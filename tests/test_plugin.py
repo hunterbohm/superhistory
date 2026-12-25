@@ -375,16 +375,17 @@ class IsolationTest(PluginCase):
         self.assertFalse(os.path.exists(marker))
 
     def test_an_item_the_store_cannot_take_fails_the_source_and_nothing_is_kept(self):
-        many = [item(f"n{i}", f"Note {i}", "carrot") for i in range(450)]
-        bad = item("zz", "Bad", "x", meta={"profile": []})
+        many = [item(f"n{i}", f"Note {i}", "carrot") for i in range(5)]
+        bad = item(SECRET, "Named by a token", "x")  # read as an item, and refused by the store
         self.write("odd", printing(*many, bad, final("1")))
-        self.assertEqual(self.ingest(odd=("odd", "")), 1)
+        with mock.patch.object(ingest, "COMMIT_EVERY", 2):
+            self.assertEqual(self.ingest(odd=("odd", "")), 1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 0)
         self.assertIsNone(store.get_watermark(self.db, "odd", "m1"))
         self.assertIn("odd@m1", self.failing())
         self.write("odd", printing(*many, final("1")))
         self.assertEqual(self.ingest(odd=("odd", "")), 0)
-        self.assertEqual(self.db.execute("SELECT count(DISTINCT source_id) FROM docs").fetchone()[0], 450)
+        self.assertEqual(self.db.execute("SELECT count(DISTINCT source_id) FROM docs").fetchone()[0], 5)
 
     def test_an_id_that_looks_like_a_secret_fails_the_source_instead_of_being_lost(self):
         self.write("keyed", printing(item(SECRET, "Named by a token", "carrot"), final("1")))

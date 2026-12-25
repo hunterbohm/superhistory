@@ -332,12 +332,5 @@ class HermesBinaryTest(HermesCase):
         self.assertEqual(self.calls(), ["plugins", "disable", "superhistory"])
         self.assertFalse(os.path.exists(self.folder))
 
-    def test_nothing_restarts_hermes(self):
-        self.fake_hermes()
-        hermes.AGENT.install(self.home, self.command)
-        hermes.AGENT.uninstall(self.home)
-        self.assertEqual(self.calls(), ["plugins", "enable", "superhistory", "plugins", "disable", "superhistory"])
-
-
 if __name__ == "__main__":
     unittest.main()

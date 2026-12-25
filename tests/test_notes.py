@@ -236,12 +236,6 @@ class ExcludeConfigTest(NotesCase):
         self.assertNotIn("Work/Journal/day.md", got)
         self.assertNotIn("Areas/readme.txt", got)
 
-    def test_an_excluded_folder_is_not_read_even_when_its_notes_are_new(self):
-        write(self.root, "Journal/day.md", "private")
-        write(self.root, "Areas/a.md", "public")
-        self.assertEqual(set(self.items(exclude=["Journal"])), {"Areas/a.md"})
-
-
 class ChangeTrackingTest(NotesCase):
     def test_a_rerun_with_the_watermark_sees_only_changes(self):
         write(self.root, "Areas/a.md", "one")

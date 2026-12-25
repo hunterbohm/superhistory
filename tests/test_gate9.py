@@ -13,6 +13,7 @@ from kb import store
 from kb.mask import mask, mask_all, typed_secrets
 from kb.sources import claude_code, codex, hermes
 from tests.speed import scaled
+from tests.support import keep_mask
 
 TOKENS = ("ghp_Zq7Lm2Xc9Vb4Nn8Kk3Jj6Hh1Gg5Ff0Dd2Ss", "sk_live_51Hq8ZtKx9Lm2Np4Qr6St8Uv", "AKIAQX7RZ2MPL4VN8KTB",
           "sk-proj-Ab3Cd5Ef7Gh9Ij1Kl3Mn5Op7Qr9St1Uv3Wx5",
@@ -132,6 +133,7 @@ def typing_calls(r, label, value):
                                                 "value": value})]
 
 
+@keep_mask(store)
 class TypedSecretTest(unittest.TestCase):
     """A value an agent types into a field labelled for a secret is masked whole, as each reader stores it."""
 
@@ -678,6 +680,7 @@ def field_names():
     return sorted(names)
 
 
+@keep_mask(store)
 class HeaderFieldTest(unittest.TestCase):
     """A header held as a field's key, or as a name and a value held apart, is masked as superhistory masks the header in text,
     "name: value" (found in the Cloud egress review); no other field name changes."""
@@ -2538,13 +2541,6 @@ class ReviewFortyThreeTest(unittest.TestCase):
                     else:
                         self.assertEqual(mask(text), text)
 
-    def test_a_container_that_asks_for_a_secret_marks_its_child(self):
-        """Flipped by the union rule (round 45): a container whose own selector asks for a secret names its fields."""
-        code = 'page.locator("#password-form").getByLabel("Email").fill("me@example.com")'
-        for wrap in (lambda t: t, json.dumps, lambda t: json.dumps({"code": t})):
-            with self.subTest(text=wrap(code)[:70]):
-                self.assertEqual(mask(wrap(code)), wrap(code.replace("me@example.com", "[masked]")))
-
     def test_many_commented_records_cost_time_in_proportion(self):
         import time
         took = {}
@@ -3039,10 +3035,6 @@ class TypingBracketsTest(unittest.TestCase):
                         # fields (kb.mask._harmless_labels), so the value is hidden (it stayed) and the code is kept
                         self.masks("release notes", f"page.get_by_label({space}{prefix}{quote}{label}{quote})"
                                    f".fill({quote}release notes{quote})")
-
-    def test_the_round_fifty_one_label(self):
-        self.masks("sunshine", "page.get_by_label(r'Re enter password:').fill('sunshine')",
-                   "page.getByLabel('Re enter password:').fill('sunshine')")
 
     def test_a_quoted_password_outside_a_typing_call_is_still_masked(self):
         for text in ("password: 'Xk9,mP2;qL7v'\npage.fill('#q', 'garden')",

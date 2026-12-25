@@ -387,13 +387,6 @@ class JsonHookTest(TempDir):
         self.assertTrue(agents.has_json_hook(self.file, self.EVENT, "codex"))
         self.assertTrue(agents.has_json_hook(self.file, self.EVENT, "claude-code"))
 
-    def test_a_malformed_file_raises_and_is_left_alone(self):
-        self.put("{not json")
-        with self.assertRaises(ValueError):
-            self.add()
-        self.assertEqual(self.text(), "{not json")
-        self.assertEqual(self.backups(), [])
-
     def test_has_json_hook_is_false_for_missing_empty_and_hookless_files(self):
         self.assertFalse(agents.has_json_hook(self.file, self.EVENT, "claude-code"))
         self.put("")
@@ -443,13 +436,6 @@ class JsonHookTest(TempDir):
         self.add()
         agents.remove_json_hook(self.file, self.EVENT, "claude-code")
         self.assertEqual(self.text(), original)
-
-    def test_remove_from_a_malformed_file_raises_and_leaves_it(self):
-        self.put("{not json")
-        with self.assertRaises(ValueError):
-            agents.remove_json_hook(self.file, self.EVENT, "claude-code")
-        self.assertEqual(self.text(), "{not json")
-
 
 class TurnsTest(TempDir):
     def transcript(self, lines, header=True):

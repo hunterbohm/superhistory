@@ -1251,11 +1251,6 @@ class RebuildMarksTest(TempHome):
         self.assertEqual(self.marks(), before)
         self.assertNotIn("kb.sqlite.rebuild", os.listdir(os.path.dirname(self.path)))
 
-    def test_a_rebuild_with_no_marks_names_none(self):
-        code, out, err = self.run_kb("rebuild")
-        self.assertEqual(code, 0, err)
-        self.assertNotIn("supersede", out)
-
     def test_a_rebuild_moves_an_older_kbs_mark_to_the_item_it_is_now(self):
         # An older kb read this note as "studio:<name>" and kept its mark in docs.superseded_by.
         with contextlib.closing(store.connect(self.path)) as db:

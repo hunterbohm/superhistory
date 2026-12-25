@@ -83,7 +83,9 @@ class TryCommandTest(unittest.TestCase):
         self.assertEqual(code, 1, "the user's own knowledge base is separate")
 
     def test_plain_kb_try_works_without_the_benchmarks_month(self):
-        code, out, _ = self.run_cli("try")
+        real = trial.Path.exists  # a package with no demo folder beside it
+        with mock.patch.object(trial.Path, "exists", lambda path: "demo" not in path.parts and real(path)):
+            code, out, _ = self.run_cli("try")
         self.assertEqual(code, 0)
         self.assertIn("made-up records", out)
 

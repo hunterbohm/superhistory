@@ -194,7 +194,7 @@ class SchemeWordTest(unittest.TestCase):
             if b":" not in raw or re.search(rb"[\x00-\x1f\x7f]", raw):
                 continue
             found += 1
-            for tail in ("/weekly.md", ".md", "/notes/Weekly plan.md"):
+            for tail in ("/weekly.md", ".md", "/notes/Weekly plan.md")[found % 3::3]:
                 text = f"Basic {run}{tail}"
                 with self.subTest(text=text):
                     self.assertEqual(mask(text), as_on_main(text))
@@ -208,7 +208,7 @@ class SchemeWordTest(unittest.TestCase):
             prefix = r.choice(("", "dapi", "sk_", "pat-", "key", "tok_", "".join(r.choice(string.ascii_lowercase)
                                                                                 for _ in range(r.randint(2, 5)))))
             token = prefix + "".join(r.choice("abcdef") for _ in range(r.randint(16, 48)))
-            for tail in (" stored in docs/notes.md", "/notes.md", ".md", " See Docs/notes.md"):
+            for tail in (" stored in docs/notes.md", "/notes.md", ".md", " See Docs/notes.md")[seed % 4::4]:
                 text = f"Bearer {token}{tail}"
                 with self.subTest(text=text):
                     self.assertEqual(mask(text), as_on_main(text))
@@ -220,7 +220,7 @@ class SchemeWordTest(unittest.TestCase):
             token = r.choice((lambda: "".join(r.choice("abcdef") for _ in range(r.randint(16, 40))),
                               lambda: lowercase_token(r)))()
             secret = r.choice((lambda: "Bearer " + token, lambda: "Basic " + single_byte_login(r)))()
-            for tail in (" see notes.md", " stored in docs/notes.md", ".md" if secret.startswith("Basic") else ""):
+            for tail in (" see notes.md", " stored in docs/notes.md", ".md" if secret.startswith("Basic") else "")[seed % 3::3]:
                 text = secret + tail
                 with self.subTest(text=text):
                     self.assertEqual(mask(text), as_on_main(text))

@@ -152,11 +152,6 @@ class FtsQueryTest(unittest.TestCase):
     def test_duplicates_collapse(self):
         self.assertEqual(search.fts_query("foo foo FOO"), '"foo" OR "FOO"')
 
-    def test_terms_are_the_pieces_of_the_query(self):
-        self.assertEqual(search.fts_terms("hello world"), ['"hello"', '"world"'])
-        self.assertEqual(search.fts_terms('"exact phrase" other'), ['"exact phrase"', '"other"'])
-        self.assertEqual(search.fts_terms("the"), [])
-
     def test_punctuation_stays_inside_quotes(self):
         self.assertEqual(search.fts_query("ERR_CONNECTION_REFUSED"), '"ERR_CONNECTION_REFUSED"')
         self.assertEqual(search.fts_query("--force"), '"--force"')

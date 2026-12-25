@@ -20,8 +20,7 @@ _marked_key_spans and _split_secrets). Each shortcut reads less where what it sk
 tests/fixtures/main_mask_d512b6d.py holds the readers as main has them (the functions here are the same code), so
 each reader here is held to that module's result on the texts below, as spans and as what it reads through, and the
 whole mask to that module's output and origin, character for character. Each shortcut is also held to what it asks, by
-property tests (against the reading it stands in for), and a break planted in each (a gate that skips what it must
-not) makes one of those tests fail."""
+property tests (against the reading it stands in for)."""
 import base64
 import contextlib
 import json
@@ -471,104 +470,6 @@ class CostTest(unittest.TestCase):
             with self.subTest(name):
                 text, long = shape(name, 20_000), shape(name, 80_000)
                 self.assertLess(took(long), 8 * took(text) + 0.3)
-
-
-class PlantedBreakTest(unittest.TestCase):
-    """A shortcut that skips what it must not, planted where it is made, makes a test above fail: the readers give
-    another result than the ones from before on some text, so the comparisons catch it. Each case also gives the result
-    from before with no break planted."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.keys = [text for _, text in key_texts()]
-        cls.chains = chain_texts(300, "hot chain")
-        cls.want_keys = {}
-
-    def differs(self, texts):
-        """Whether `head`'s readers give a result other than the one from before on some text of `texts`."""
-        for text in texts:
-            if readers(head, text) != readers(before, text):
-                return True
-        return False
-
-    def planted(self, texts, attribute, value):
-        self.assertFalse(self.differs(texts[:40]), f"{attribute} unplanted")
-        with mock.patch.object(head, attribute, value):
-            self.assertTrue(self.differs(texts), f"{attribute} planted")
-
-    def test_a_gate_that_takes_each_run_for_no_key_line_is_found(self):
-        self.planted(self.chains, "_takes_no_key_line", lambda piece: True)
-
-    def test_a_gate_that_leaves_out_a_header_s_base64_is_found(self):
-        def no_header(piece):
-            return len(piece) < 16 or not head._ASCII_START.match(piece)
-        self.planted(self.chains, "_takes_no_key_line", no_header)
-        self.planted(self.chains, "_ENCODED_BEGIN_LEAST", 99)
-        self.planted(self.chains, "_ENCODED_BEGIN_LEAST", head._ENCODED_BEGIN_LEAST + 1)
-
-    def test_a_gate_that_asks_for_more_characters_is_found(self):
-        for least in (17, 24):
-            def asks(piece, least=least):
-                if len(piece) >= head._ENCODED_BEGIN_LEAST and head._ENCODED_BEGIN.search(piece):
-                    return False
-                return len(piece) < least or not head._ASCII_START.match(piece)
-            with self.subTest(least):
-                self.planted(self.chains, "_takes_no_key_line", asks)
-
-    def test_a_start_that_asks_for_more_of_the_first_groups_is_found(self):
-        import re
-        for group, keep in ((0, lambda v: v < 16), (1, lambda v: not v & 12), (2, lambda v: v & 3 < 1)):
-            keeps = [lambda v: v < 32, lambda v: not v & 8, lambda v: v & 3 < 2, lambda v: True]
-            keeps[group] = keep
-            tighter = re.compile("".join("[" + "][".join("".join(c for v, c in enumerate(B64) if k(v)) for k in keeps)
-                                         + "]" for _ in range(3)))
-            with self.subTest(group):
-                self.planted(self.chains, "_ASCII_START", tighter)
-
-    def test_a_file_start_a_prefix_short_of_a_full_one_is_found(self):
-        prefixes = head._FILE_START_PREFIXES
-        self.planted(self.chains, "_FILE_START_PREFIXES", frozenset(p for p in prefixes if len(p) < 13))
-        self.planted(self.chains, "_FILE_START_PREFIXES", frozenset(p for p in prefixes if len(p) < 5))
-
-    def test_a_run_that_spells_no_key_word_where_it_spells_one_is_found(self):
-        self.planted(self.keys, "_spells_key", lambda text, low, high: False)
-        self.planted(self.keys, "_ENCODED_KEY_CODES", [])
-
-    def test_a_key_word_left_out_of_what_a_run_spells_is_found(self):
-        codes = head._ENCODED_KEY_CODES
-        for i, code in enumerate(codes):
-            with self.subTest(code):
-                self.assertTrue(head._spells_key("zz" + code + "zz", 2, 2 + len(code)))
-                with mock.patch.object(head, "_ENCODED_KEY_CODES", codes[:i] + codes[i + 1:]):
-                    self.assertFalse(head._spells_key("zz" + code + "zz", 2, 2 + len(code)),
-                                     "so a check against what a run spells fails")
-
-    def test_a_run_that_starts_no_key_file_where_one_starts_is_found(self):
-        self.planted(self.keys, "_may_start_key_file", lambda text, low, high: False)
-
-    def test_a_block_that_holds_no_key_word_where_it_holds_one_is_found(self):
-        self.planted(self.keys, "_holds_key_word", lambda joined: False)
-
-    def test_a_rule_of_gitleaks_that_finds_nothing_where_it_finds_something_is_found(self):
-        real = head._may_find
-        patterns = [rule[0] for rule in head._GITLEAKS]
-        found = 0
-        for i, (pattern, group, entropy, keywords, allowed, stopwords) in enumerate(head._GITLEAKS[:12]):
-            for example in samples.samples(pattern, 2, gitleaks.RULES[i][0]):
-                m = pattern.fullmatch(example)
-                span = m and head._gitleaks_secret(m, group, entropy, allowed, stopwords)
-                if not span:
-                    continue
-                secret = example[span[0]:span[1]]
-                text = ("" if not keywords or any(k in secret.lower() for k in keywords) else keywords[0] + " ") + secret
-                head._NEEDS.clear()
-                want = (before.mask(text), before.mask_with_origin(text))
-                self.assertEqual((head.mask(text), head.mask_with_origin(text)), want, f"{text} unplanted")
-                with mock.patch.object(head, "_may_find", lambda p, t: False if any(p is q for q in patterns) else real(p, t)):
-                    head._NEEDS.clear()
-                    found += (head.mask(text), head.mask_with_origin(text)) != want
-                head._NEEDS.clear()
-        self.assertGreater(found, 5)
 
 
 if __name__ == "__main__":

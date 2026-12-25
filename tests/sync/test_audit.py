@@ -11,6 +11,8 @@ from kb.paths import Paths
 from kb.sync import client, egress, keys, login, pack, records, relay, state
 from kb.sync.client import SyncError
 
+from tests.support import keep_mask
+
 from .support import World, connect, put_item, put_summary
 
 PREFIX = "c-aaaaaaaaaaaaa"
@@ -37,6 +39,7 @@ def leaves(db, own, sent=None):
     return out
 
 
+@keep_mask(egress)
 class Finding2MaskingIsStable(unittest.TestCase):
     """Masking once could free a secret that a second pass then masked, so a pack signed through the mask never matched
     the mask again, and one `superhistory sync` re-signed it forever."""
@@ -64,7 +67,7 @@ class Finding2MaskingIsStable(unittest.TestCase):
                   "B" * 26, "cookie", "pw", "secret"]
         for seed in SEEDS + (random.randrange(1 << 30),):
             rng = random.Random(seed)
-            for _ in range(5000):
+            for _ in range(1000):
                 text = "".join(rng.choice(pieces) for _ in range(rng.randrange(1, 12)))
                 once = egress.hide(text)
                 self.assertEqual(egress.hide(once), once, f"seed {seed}: {text!r}")

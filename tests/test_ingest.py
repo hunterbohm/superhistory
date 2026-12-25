@@ -80,6 +80,9 @@ class FakeModel:
 
 class IngestCase(unittest.TestCase):
     def setUp(self):
+        batches = mock.patch.object(ingest, "COMMIT_EVERY", 10)
+        batches.start()
+        self.addCleanup(batches.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = store.connect(os.path.join(self.tmp.name, "superhistory.sqlite"))
@@ -331,7 +334,7 @@ class RunTest(IngestCase):
     def test_a_failure_after_a_commit_batch_converges_on_the_next_run(self):
         n = ingest.COMMIT_EVERY + 50
         events = [item(f"i{i}", f"body {i}", mark=float(i)) for i in range(n)]
-        script = Script("flaky", events=events[:ingest.COMMIT_EVERY + 10] + [RuntimeError("boom")])
+        script = Script("flaky", events=events[:ingest.COMMIT_EVERY + 1] + [RuntimeError("boom")])
         self.assertEqual(self.run_all(script), 1)
         self.assertIsNone(self.mark("flaky"))
         script.events = events

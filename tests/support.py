@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import os
@@ -5,8 +6,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+from unittest import mock
 
-from kb import ai, check, config, store
+from kb import ai, check, config, mask as kbmask, store
 from kb.paths import Paths
 
 TRAITS = ai.Traits(check_budget=10.0, hedge_after=None, parallel=1, max_prompt_chars=600_000)
@@ -34,6 +36,25 @@ class FakeModel:
     @property
     def systems(self):
         return [p.system for p in self.prompts]
+
+
+def keep_mask(*modules):
+    """For a test class that has kb's mask read the same text many times: within it the mask reads each text once and
+    gives that answer again. `modules` hold their own name for it (`from kb.mask import mask`). Not for a class that
+    times the mask, patches inside it, or checks that it answers twice alike."""
+    def keep(cls):
+        def setUpClass(klass):
+            super(cls, klass).setUpClass()
+            for name in ("mask", "mask_with_origin"):
+                once = functools.lru_cache(maxsize=None)(getattr(kbmask, name))
+                for module in (kbmask, *modules):
+                    if hasattr(module, name):
+                        patch = mock.patch.object(module, name, once)
+                        patch.start()
+                        klass.addClassCleanup(patch.stop)
+        cls.setUpClass = classmethod(setUpClass)
+        return cls
+    return keep
 
 
 def unused_model():

@@ -675,8 +675,10 @@ password = "cmd:echo {CANARY['cmdfail']} >&2; exit 3"
         with open(self.paths.config_file, "w") as fh:
             fh.write(kept)
         self.drive_hooks()
-        self.kb("try")
-        self.kb("try", "--question", "q1")
+        small = os.path.join(os.path.dirname(config.__file__), "sample_month")
+        with mock.patch("kb.trial.month_dir", lambda: small):
+            self.kb("try")
+            self.kb("try", "--question", "q1")
         shown = len(self.seen)
         for action in ("status", "on", "status", "off"):
             self.kb("schedule", action, "--command", os.path.join(self.bin, "superhistory"))
