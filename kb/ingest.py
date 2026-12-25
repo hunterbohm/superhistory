@@ -14,7 +14,9 @@ from kb.mask import holds_secret, id_names, mask, masked_log, secret_in_id
 from kb.remote import HostAway, InterruptedRead, SshReader, indexed_memo
 from kb.sources import Excludes, Gone, Item, Progress, Run
 
-COMMIT_EVERY = 200
+# An item read is stored for good once this many seconds passed since the last time, so a search finds it while a long
+# read goes on.
+COMMIT_SECONDS = 2
 # How long one ingest spends masking older rows again; the rest wait for the next ingest, read masked meanwhile.
 REMASK_SECONDS = 60
 
@@ -93,7 +95,7 @@ def run_unit(db, source, host, reader, log, prefix):
     since = load_mark(db, source.name, host)
     seen = changed = 0
     mark = None
-    started = time.time()
+    started = committed = time.time()
     for event in reader.events(source, since):
         if holds_secret(json.dumps(event.mark, default=str)):
             log.warning("%s@%s: skipped an event whose position looks like it holds a secret", source.name, host)
@@ -116,8 +118,9 @@ def run_unit(db, source, host, reader, log, prefix):
                                    "nothing of this run was kept and its watermark stays") from None
             log.warning("%s@%s: skipped %s: %s", source.name, host, getattr(event, "source_id", "?"), exc)
         seen += 1
-        if seen % COMMIT_EVERY == 0 and not source.type.all_or_nothing:
+        if time.time() - committed >= COMMIT_SECONDS and not source.type.all_or_nothing:
             db.commit()
+            committed = time.time()
     if mark is not None:
         store.set_watermark(db, source.name, host, json.dumps(mark))
     pruned = 0
