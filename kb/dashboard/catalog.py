@@ -31,6 +31,18 @@ FAMILIES = ("agent", "text", "mail", "commit", "pr", "note")
 FAMILY_LABEL = {"agent": "Agent sessions", "text": "Texts", "mail": "Email", "commit": "Commits",
                 "pr": "Pull requests and issues", "note": "Notes"}
 HEADER_LINE = re.compile(r"^(?:From|To|Cc): (.*)$", re.M)
+# Each item's first row, newest item first, and the start of its text when it is mail. A row's metadata comes after its
+# text, so asking every row which one is an item's first reads the whole store. The items come from an index that holds
+# no text (store.INDEXES), and the one row of each that is wanted is read in the order the file keeps them.
+FIRST_ROWS = """
+SELECT d.id, d.source, d.source_id, d.ts, d.title, d.metadata,
+  CASE WHEN json_extract(d.metadata, '$.account') IS NOT NULL THEN substr(d.content, 1, ?) END
+FROM (SELECT source, source_id, kind, min(id) AS first FROM docs WHERE kind IN ('doc', 'raw')
+      GROUP BY source, source_id, kind ORDER BY first) item
+CROSS JOIN docs d ON d.id = CASE item.kind WHEN 'doc' THEN item.first ELSE (
+  SELECT r.id FROM docs r WHERE r.source = item.source AND r.source_id = item.source_id AND r.kind = 'raw'
+  AND json_extract(r.metadata, '$.chunk') = 0 LIMIT 1) END
+ORDER BY d.ts DESC, d.id"""
 
 
 class Entry(NamedTuple):
@@ -142,29 +154,17 @@ def _stale_items(db):
 def build(db):
     catalog = Catalog()
     stale = _stale_items(db)
-    rows = []
-    for rid, source, source_id, ts, title, meta in db.execute(
-            "SELECT id, source, source_id, ts, title, metadata FROM docs WHERE kind = 'doc' "
-            "OR (kind = 'raw' AND json_extract(metadata, '$.chunk') = 0) ORDER BY ts DESC, id"):
+    rows, mail_text = [], {}
+    for rid, source, source_id, ts, title, meta, text in db.execute(FIRST_ROWS, (HEADER_CHARS,)):
+        meta = json.loads(meta)
         if (source, source_id) in stale:
             if store.secret_id(source, source_id, store.item_names(db, source, source_id)):
                 continue
-            title = mask(title)
-            meta = mask_all(json.loads(meta))
-        else:
-            meta = json.loads(meta)
+            title, meta, text = mask(title), mask_all(meta), text and mask(text)
         rows.append((rid, source, source_id, ts, title, meta, family_of(meta)))
-    mail_text = {}
-    for rid, source, source_id, text in db.execute(
-            "SELECT id, source, source_id, substr(content, 1, ?) FROM docs WHERE "
-            "json_extract(metadata, '$.account') IS NOT NULL AND "
-            "(kind = 'doc' OR (kind = 'raw' AND json_extract(metadata, '$.chunk') = 0))", (HEADER_CHARS,)):
-        if (source, source_id) in stale:
-            if store.secret_id(source, source_id, store.item_names(db, source, source_id)):
-                continue
-            text = mask(text)
-        mail_text[rid] = text
-    names = address_names(mail_text.values())
+        if text is not None:
+            mail_text[rid] = text
+    names = address_names(mail_text[rid] for rid in sorted(mail_text))  # a tie goes to the name stored first
     own = {str(r[5]["account"]).lower() for r in rows if r[6] == "mail" and r[5].get("account")}
     own_names = {names[a].casefold() for a in own if a in names}
     for rid, source, source_id, ts, title, meta, family in rows:
