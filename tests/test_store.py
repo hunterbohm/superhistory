@@ -69,6 +69,8 @@ class ConnectTest(TempDB):
         self.addCleanup(db.close)
         store.store_item(db, "notes", "a", "2026-01-01T00:00:00Z", "a", "kept in memory", {})
         self.assertEqual(db.execute("SELECT content FROM docs").fetchall(), [("kept in memory",)])
+        with self.assertRaises(FileNotFoundError):  # SQLite takes "" for a store it throws away
+            store.connect("")
 
     def test_readonly_connection_reads_but_cannot_write(self):
         self.add("a", "readable")
