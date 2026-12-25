@@ -352,6 +352,54 @@ class StoreItemTest(TempDB):
                          ["1", "2", "3"])
 
 
+class ListedAgainTest(TempDB):
+    """Most sources list items the store holds already. Nothing about one that is stored as given is masked again."""
+    LONG = "plain words about lunch plans. " * 400
+
+    def store(self, content, meta=None, title="Plan"):
+        return store.store_item(self.db, "vault", "plan.md", "2026-10-01T00:00:00Z", title, content, meta or {"path": "a"})
+
+    def rows(self):
+        return self.db.execute("SELECT kind, ts, title, content, metadata, masked FROM docs ORDER BY id").fetchall()
+
+    def test_an_unchanged_item_is_not_masked_again(self):
+        for content in ("short words", self.LONG):
+            with self.subTest(size=len(content)):
+                self.assertTrue(self.store(content))
+                before = self.rows()
+                with mock.patch.object(store, "mask", wraps=store.mask) as mask, \
+                        mock.patch.object(store, "mask_with_origin", wraps=store.mask_with_origin) as origin:
+                    self.assertFalse(self.store(content))
+                mask.assert_not_called()
+                origin.assert_not_called()
+                self.assertEqual(self.rows(), before)
+
+    def test_a_secret_is_masked_each_time_it_is_listed(self):
+        text = "password=x7Rt9Lm2Qp\n" + self.LONG
+        for content in (text[:200], text):
+            with self.subTest(size=len(content)):
+                self.store(content)
+                before = self.rows()
+                self.assertFalse(self.store(content))
+                self.assertEqual(self.rows(), before)
+                self.assertNotIn("x7Rt9Lm2Qp", str(before))
+
+    def test_new_metadata_is_masked_and_stored(self):
+        self.store(self.LONG)
+        self.assertTrue(self.store(self.LONG, {"path": "b", "note": "password=x7Rt9Lm2Qp"}))
+        stored = [json.loads(row[4]) for row in self.rows()]
+        self.assertEqual({m["path"] for m in stored}, {"b"})
+        self.assertNotIn("x7Rt9Lm2Qp", str(stored))
+        self.assertFalse(self.store(self.LONG, {"path": "b", "note": "password=x7Rt9Lm2Qp"}))
+
+    def test_an_item_with_a_row_of_another_mask_version_is_masked_again(self):
+        self.store(self.LONG)
+        self.db.execute("UPDATE docs SET masked='older' WHERE id=(SELECT max(id) FROM docs)")
+        with mock.patch.object(store, "mask", wraps=store.mask) as mask:
+            self.store(self.LONG)
+        mask.assert_called()
+
+
 class MovedItemTest(TempDB):
     def metas(self, kind):
         return [json.loads(r[5]) for r in self.rows(kind=kind)]
