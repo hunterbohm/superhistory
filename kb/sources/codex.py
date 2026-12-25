@@ -39,8 +39,8 @@ SKIP_HEAD = (
     '"type":"inter_agent_communication_metadata"',
 )
 HEAD = 200
-TIMESTAMP = re.compile(r'"timestamp":"([^"]+)"')
-ORDINAL = re.compile(r'"ordinal":(\d+)')
+TIMESTAMP = re.compile(r'"timestamp":\s*"([^"]+)"')
+ORDINAL = re.compile(r'"ordinal":\s*(\d+)')
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # A resumed session continues in rollout-<ts>-<session>_<segment>.jsonl, so the session id is the first uuid.
 FILE_ID = re.compile(rf"-({UUID})(?:_{UUID})?\.jsonl$")

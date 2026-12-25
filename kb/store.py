@@ -123,7 +123,7 @@ def connect(path, readonly=False):
     if readonly:
         db = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True)
     else:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         db = sqlite3.connect(path)
     db.execute(f"PRAGMA busy_timeout={BUSY_MS}")
     if has_unversioned(db):  # an older superhistory wrote since the look above

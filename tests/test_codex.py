@@ -95,6 +95,15 @@ class ReadingTest(CodexCase):
                  for line in conversation(prompt="Fix the zebra test\u2028then the\x85lint")]
         self.assertIn("Fix the zebra test\u2028then the\x85lint", self.write_and_read(lines).content)
 
+    def test_json_written_with_spaces_reads_the_same(self):
+        parent = conversation(sid="019e0000-0000-7000-8000-00000000000b", prompt="The parent's zebra")[1]
+        fork = conversation(extra={"subagent_history_start_ordinal": 5})[0]
+        lines = [fork, rec(0, "session_meta", {"id": "another"}), parent, rec(6, "response_item", msg("user", "The okapi"))]
+        compact = self.write_and_read(lines)
+        self.assertNotIn("zebra", compact.content)
+        spaced = self.write_and_read([json.dumps(json.loads(line)) for line in lines])
+        self.assertEqual(spaced[:-1], compact[:-1])
+
     def test_a_request_marker_in_the_first_prompt_gives_the_title_its_text(self):
         prompt = "Context the harness added\n## My request for Codex:\n\nRename the giraffe module\nthen test"
         self.assertEqual(self.write_and_read(conversation(prompt=prompt)).title, "Rename the giraffe module")

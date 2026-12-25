@@ -64,6 +64,12 @@ class ConnectTest(TempDB):
         self.addCleanup(again.close)
         self.assertEqual(again.execute("SELECT content FROM docs").fetchall(), [("kept across connections",)])
 
+    def test_a_store_can_live_in_memory(self):
+        db = store.connect(":memory:")
+        self.addCleanup(db.close)
+        store.store_item(db, "notes", "a", "2026-01-01T00:00:00Z", "a", "kept in memory", {})
+        self.assertEqual(db.execute("SELECT content FROM docs").fetchall(), [("kept in memory",)])
+
     def test_readonly_connection_reads_but_cannot_write(self):
         self.add("a", "readable")
         ro = store.connect(self.path, readonly=True)
