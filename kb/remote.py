@@ -5,8 +5,10 @@ import dataclasses
 import functools
 import importlib
 import json
+import os
 import pathlib
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -114,6 +116,15 @@ def serve(request):
         return 1
 
 
+def indexed_memo(path):
+    """kb.mask.memo(path) with an index on the day each entry was last used. Every open drops the entries unused for a
+    month, and without the index it read the whole file to find them: 8.6 s on a 4 GB file, 14 times an ingest."""
+    if os.path.exists(path):
+        with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(path, timeout=2)) as db:
+            db.execute("CREATE INDEX IF NOT EXISTS memo_used ON memo(used)")
+    return memo(path)
+
+
 def _serve(request):
     if sys.version_info < (3, 9):
         sys.stderr.write(f"{COMMAND} needs Python 3.9 or newer on this computer\n")
@@ -138,7 +149,8 @@ def _serve(request):
                  and (isinstance(event, Progress)
                       or not secret_in_id(event.source_id, id_names(getattr(event, "meta", None)))))
     # A source of files on this computer keeps masking's results here, beside the files (kb.mask.memo).
-    kept = memo(Paths.for_user().cache_dir / "mask-memo.sqlite") if kind.reads_files else contextlib.nullcontext()
+    cache = Paths.for_user().cache_dir / "mask-memo.sqlite"
+    kept = indexed_memo(cache) if kind.reads_files else contextlib.nullcontext()
     with kept:
         for line in lines:
             sys.stdout.write(line + "\n")

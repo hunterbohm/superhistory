@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -495,6 +496,17 @@ class SummaryTest(IngestCase):
         self.assertEqual(seen, [True])
         self.assertTrue(os.path.exists(path))
         self.assertIsNone(mask_module._MEMO.file)
+
+    def test_opening_the_memo_again_does_not_read_all_of_it(self):
+        # Each open drops the entries unused for a month. Reading a 4 GB file for them was 43% of an ingest's time.
+        path = os.path.join(self.tmp.name, "cache", "mask-memo.sqlite")
+        for _ in range(2):
+            self.assertEqual(self.run_all(self.long_source(), ai_plugin=True, model_factory=FakeModel, memo=path), 0)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            self.assertGreater(db.execute("SELECT count(*) FROM memo").fetchone()[0], 0)
+            plan = " ".join(row[3] for row in db.execute("EXPLAIN QUERY PLAN DELETE FROM memo WHERE used < 5"))
+        self.assertIn("USING INDEX memo_used", plan)
+        self.assertNotIn("SCAN", plan)
 
     def test_with_summaries_off_reads_without_calling_the_model(self):
         model = FakeModel()
