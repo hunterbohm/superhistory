@@ -465,8 +465,10 @@ def _masked_chunks(chunks):
     at a chunk's start; a placeholder goes with the chunk its first character came from, and a chunk can be left
     empty."""
     for _ in range(16):
-        text = "".join(chunks)
-        masked, origin = mask_with_origin(text)
+        text = masked = "".join(chunks)
+        # mask() first: its result is kept (kb.mask.memo), and most items need no more.
+        if mask(text) != text:
+            masked, origin = mask_with_origin(text)
         if masked != text:
             ends, parts, at = list(itertools.accumulate(len(c) for c in chunks)), [[] for _ in chunks], 0
             for character, came in zip(masked, origin):
@@ -486,11 +488,24 @@ def item_hash(title, text):
     return hashlib.sha1(f"{title}\0{text}".encode()).hexdigest()[:16]
 
 
+def _masked_head(row, heads):
+    """The row's time, title and metadata, masked. An item's chunks differ in them only by their chunk numbers, so
+    `heads` keeps what was worked out for the first, and a long session's hundreds of chunks cost one reading."""
+    numbers = {k: row["metadata"][k] for k in CHUNK_KEYS if type(row["metadata"].get(k)) is int}
+    meta = {**row["metadata"], **dict.fromkeys(numbers, 0)}
+    key = json.dumps([str(row["ts"]), row["title"], meta], default=repr)
+    if key not in heads:
+        heads[key] = mask(str(row["ts"])), mask(row["title"]), mask_all(meta)
+    ts, title, meta = heads[key]
+    return {"ts": ts, "title": title, "metadata": {**meta, **numbers}}
+
+
 def _as_stored(rows):
     """`rows` as replace_rows() stores them: masked, a long item's chunks by _masked_chunks(), and the item's rows
     recording the hash of its masked title and text, whatever hash they came with. When that differs from the hash
     they came with, summaries among `rows` name the new one as _rehash_summaries() has them do."""
-    rows = [{**r, "ts": mask(str(r["ts"])), "title": mask(r["title"]), "metadata": mask_all(r["metadata"])} for r in rows]
+    heads = {}
+    rows = [{**r, **_masked_head(r, heads)} for r in rows]
     raw = sorted((r for r in rows if r["kind"] == "raw"), key=lambda r: r["metadata"].get("chunk", 0))
     rows = [{**r, "content": mask(r["content"])} for r in rows if r["kind"] != "raw"]
     if raw:
@@ -566,7 +581,7 @@ def _names(rows):
     return tuple(_agreed({m.get(field) for m in meta}) for field in ID_FIELDS)
 
 
-def replace_rows(db, source, source_id, rows, kinds=ITEM_KINDS):
+def replace_rows(db, source, source_id, rows, kinds=ITEM_KINDS, stored=False):
     """Swap one item's rows of the given kinds for `rows` (dicts: kind, ts, title, content, metadata), masked with
     today's mask() and marked with its version. Raises ValueError for a source or item id that looks like it holds a
     secret, which ingest does not store either: a masked id could stand for two items."""
@@ -576,8 +591,8 @@ def replace_rows(db, source, source_id, rows, kinds=ITEM_KINDS):
     if "raw" not in kinds and any(r["kind"] == "raw" for r in rows):
         # Chunks added one write at a time would be masked apart, and a secret could run from one into the next.
         raise ValueError("an item's chunks are replaced all at once, with the raw kind")
-    # Masked here too, since Sync writes rows another store sent; for rows store_item made it changes nothing.
-    rows = _as_stored(rows)
+    if not stored:  # as Sync's are, which another store sent; store_item's rows are _as_stored() already
+        rows = _as_stored(rows)
     marks = ",".join("?" * len(kinds))
     if db.execute(f"SELECT 1 FROM docs WHERE source=? AND source_id=? AND kind IN ({marks}) AND masked IS NOT ? LIMIT 1",
                   (source, source_id, *kinds, VERSION)).fetchone():
@@ -672,12 +687,39 @@ def superseded(db, items):
     return {item: new for item, (_, new) in marks.items() if new[0] is not None and not secret[new]}
 
 
+def _held(db, source, source_id, title, content):
+    """The metadata the item's rows record, without the chunk numbers, when they already hold this title and text just
+    as given, masked with today's mask(); else None. Masked text masks to itself, so masking such an item again would
+    end in the rows it has, and a source that lists an item again unchanged, as most do, pays one lookup for it. A
+    text with a secret in it never equals its masked rows, and is masked."""
+    if len(title) > 300:
+        return None
+    row = db.execute("SELECT metadata FROM docs WHERE source=? AND source_id=? AND kind IN ('doc','raw') LIMIT 1",
+                     (source, source_id)).fetchone()
+    held = {k: v for k, v in json.loads(row[0]).items() if k not in CHUNK_KEYS} if row else {}
+    if held.get("hash") != item_hash(title, content) or db.execute(
+            "SELECT 1 FROM docs WHERE source=? AND source_id=? AND kind IN ('doc','raw') AND masked IS NOT ? LIMIT 1",
+            (source, source_id, VERSION)).fetchone():
+        return None
+    return held
+
+
 def store_item(db, source, source_id, ts, title, content, meta):
     """Store one item as a `doc` row, or as `raw` chunks when long. Returns False when nothing changed. The same text
     under new metadata, such as a moved file, keeps its rows and summaries and takes the new metadata."""
+    title, content = clean(title or ""), clean(content or "")
+    held = _held(db, source, source_id, title, content)
+    if held is not None:
+        if held == {**meta, "hash": held["hash"]}:
+            return False
+        meta = {**mask_all(meta), "hash": held["hash"]}
+        if held == meta:
+            return False
+        _repoint(db, source, source_id, meta)
+        return True
     # The title is cut after masking, so no secret is cut too short to know, then masked again, as the cut can leave
     # the start of something a mask takes: the hash is then of the title as stored.
-    ts, title, content = mask(str(ts)), mask(mask(clean(title or ""))[:300]), mask(clean(content or ""))
+    ts, title, content = mask(str(ts)), mask(mask(title)[:300]), mask(content)
     meta = mask_all(meta)
     parts = chunk(content)
     if len(parts) == 1:
@@ -700,7 +742,7 @@ def store_item(db, source, source_id, ts, title, content, meta):
         if stored.get("hash") == digest:
             _repoint(db, source, source_id, meta)
             return True
-    replace_rows(db, source, source_id, rows, kinds)
+    replace_rows(db, source, source_id, rows, kinds, stored=True)
     return True
 
 
