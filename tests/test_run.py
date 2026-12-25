@@ -3,6 +3,8 @@ tests than it was given fails."""
 import collections
 import contextlib
 import io
+import os
+import trace
 import unittest
 
 from tests import run
@@ -67,6 +69,57 @@ class SplitTest(unittest.TestCase):
         for name in ("tests.sync.test_egress.HideBarTest", "tests.test_write_fuzz.WriteSequenceFuzz",
                      "tests.test_run.SplitTest"):
             self.assertNotIn(name, timed)
+
+
+class NeededTest(unittest.TestCase):
+    """What a change needs run: every test but those only the mask can change, when it left alone all they use."""
+    MASK = "tests.test_mask.LinearTimeTest.test_every_shape_is_linear_up_to_a_megabyte"
+    # Held to an older mask, loaded by its path from tests/fixtures.
+    FROZEN = "tests.test_mask_speed.SameAsBeforeTest.test_every_output_and_origin_is_the_one_from_before"
+    # The mask and the store; a file read by its path; a process of its own.
+    OTHERS = {"tests.test_store.RemaskTest.test_remask_removes_old_values_from_rows_and_index",
+              "tests.test_name.ProductNameTest.test_the_product_name_is_written_only_in_its_constants",
+              "tests.test_run.RunTest.test_a_shard_that_runs_its_tests_passes",
+              "tests.test_search.FtsQueryTest.test_only_stopwords_gives_empty_query"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tests = run.discover()
+
+    def needed(self, *changed):
+        return {run.test_name(t) for t in run.needed(self.tests, changed)}
+
+    def test_a_change_beside_the_mask_leaves_out_its_tests_alone(self):
+        kept = self.needed("kb/search.py", "tests/test_search.py", "README.md")
+        self.assertFalse({self.MASK, self.FROZEN} & kept)
+        self.assertLessEqual(self.OTHERS, kept)
+
+    def test_a_change_to_what_the_mask_s_tests_share_leaves_out_nothing(self):
+        for path in ("kb/mask.py", "kb/gitleaks.py", "kb/__init__.py", "tests/fixtures/main_mask.py",
+                     "tests/samples.py", "tests/run.py", ".github/workflows/ci.yml", "pyproject.toml"):
+            with self.subTest(path):
+                self.assertEqual(run.needed(self.tests, ["kb/search.py", path]), self.tests)
+
+    def test_a_change_to_a_file_of_the_mask_s_tests_keeps_those_that_use_it(self):
+        self.assertIn(self.MASK, self.needed("tests/test_mask.py"))
+        kept = self.needed("tests/test_mask_speed.py")
+        self.assertNotIn(self.MASK, kept)
+        # tests/test_mask_split.py takes `session` and `before` from it.
+        self.assertLessEqual({self.FROZEN, "tests.test_mask_split.SameWithTheShortcutsOffTest."
+                              "test_every_output_and_origin_is_the_one_read_without_the_shortcuts"}, kept)
+
+    def test_the_mask_s_tests_run_no_other_code_of_the_package(self):
+        # The rule goes by names, so a call the names hide is looked for by running a few that take little time.
+        took = run.load_timings()
+        few = [t for t in self.tests if run.only_the_mask(t) and took.get(run.test_name(t), 1) < 0.02][::20]
+        self.assertGreater(len(few), 10)
+        tracer = trace.Trace(count=0, countfuncs=1)
+        tracer.runfunc(lambda: [t.run(unittest.TestResult()) for t in few])
+        kb = os.path.join(run.ROOT, "kb") + os.sep
+        ran = {os.path.relpath(file, run.ROOT).replace(os.sep, "/") for file, _, _ in tracer.results().calledfuncs
+               if file.startswith(kb)}
+        self.assertLessEqual(ran, set(run.MASK))
+        self.assertIn("kb/mask.py", ran)
 
 
 class RunTest(unittest.TestCase):

@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from kb.ai.cli import WORKDIR_PREFIX
-from kb.mask import clip, is_auth_code, mask, mask_all, typed_secrets
+from kb.mask import is_auth_code, mask, mask_all, typed_secrets
 from kb.sources import Gone, Item, Progress, SourceType, delegated, home_key
+from kb.sources._files import clip
 
 TOOL_CHARS = 300
 ERROR_CHARS = 800
@@ -115,7 +116,7 @@ def render(path, mark):
 
 
 def _session_files(root, since):
-    """Paths of the main session files changed after `since`."""
+    """(mtime, path) of each main session file changed after `since`."""
     try:
         projects = [p for p in os.scandir(root) if p.is_dir()]
     except OSError:
@@ -129,27 +130,31 @@ def _session_files(root, since):
             try:
                 if not entry.name.endswith(".jsonl") or not entry.is_file():
                     continue
-                if since is not None and entry.stat().st_mtime <= since:
-                    continue
+                mtime = entry.stat().st_mtime
             except OSError:
                 continue
-            yield entry.path
+            if since is None or mtime > since:
+                yield mtime, entry.path
 
 
 def extract(run):
     started = time.time() - 60
-    for root in run.options.roots:
-        for path in _session_files(os.path.expanduser(root), run.since):
-            try:
-                item = render(path, started)
-            except OSError:
-                continue
-            if not item:
-                continue
-            if run.excludes(home_key(item.meta["cwd"])):
-                yield Gone(item.source_id, started)
-            else:
-                yield item
+    files = [f for root in run.options.roots for f in _session_files(os.path.expanduser(root), run.since)]
+    seen = set()
+    # Newest first, so a long first read has the latest work searchable first. A session can lie in two project
+    # folders, and its newest copy is the one kept.
+    for _, path in sorted(files, reverse=True):
+        try:
+            item = render(path, started)
+        except OSError:
+            continue
+        if not item or item.source_id in seen:
+            continue
+        seen.add(item.source_id)
+        if run.excludes(home_key(item.meta["cwd"])):
+            yield Gone(item.source_id, started)
+        else:
+            yield item
     yield Progress(started)
 
 

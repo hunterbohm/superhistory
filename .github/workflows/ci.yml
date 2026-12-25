@@ -57,6 +57,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2  # a pull request's merge commit and its parents, for --changed-since below
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
@@ -72,7 +74,11 @@ jobs:
       - run: grep -m1 "model name" /proc/cpuinfo; lscpu | grep -E "^(Thread|Core)"; python -m tests.speed
       # Four processes share the shard's untimed tests, one for each of the runner's four CPUs (two took 9 minutes on
       # an AMD runner). Tests that time themselves run after, alone, so nothing else competes with them for the CPU.
-      - run: python -m tests.run --shard ${{ matrix.shard }}/8 --workers 4
+      # Half the suite's time goes to tests only kb/mask.py can change. A pull request that leaves it alone does not wait
+      # for them; the push to main and the nightly run every test.
+      - run: >-
+          python -m tests.run --shard ${{ matrix.shard }}/8 --workers 4
+          ${{ github.event_name == 'pull_request' && '--changed-since HEAD^1' || '' }}
 
   ci-ok:
     if: always()

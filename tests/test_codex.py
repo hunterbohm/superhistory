@@ -290,6 +290,13 @@ class ChangeTrackingTest(CodexCase):
             fh.write(rec(14, "response_item", msg("assistant", "late addition", "output_text")) + "\n")
         self.assertIn("late addition", self.only_item(since=mark).content)
 
+    def test_the_session_used_last_is_read_first(self):
+        now = int(time.time())
+        ids = [SID[:-1] + str(age) for age in range(5)]
+        for age in (3, 0, 4, 1, 2):
+            self.write(f"sessions/2026/06/0{age + 1}/rollout-a-{ids[age]}.jsonl", conversation(sid=ids[age]), mtime=now - age * 60)
+        self.assertEqual([e.source_id for e in self.run_type() if isinstance(e, Item)], ids)
+
     def test_a_new_segment_of_an_old_session_brings_back_the_whole_session(self):
         old = time.time() - 3600
         self.write(f"archived_sessions/rollout-a-{SID}.jsonl", conversation(), mtime=old)

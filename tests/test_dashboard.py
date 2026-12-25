@@ -259,6 +259,29 @@ class GroupingTest(Served):
         self.assertEqual(len(found.entries), 1)
         self.assertEqual(found.projects["orders"].count, 1)
 
+    def test_a_long_item_is_read_at_its_first_chunk_wherever_that_row_stands(self):
+        rows = [("late", 1, "2026-10-02"), ("late", 0, "2026-10-02"), ("headless", 1, "2026-10-01"), ("plain", 0, "2026-10-03"),
+                ("plain", 1, "2026-10-03")]
+        self.db.executemany(
+            "INSERT INTO docs(kind, source, source_id, ts, title, content, metadata, masked) VALUES ('raw','notes',?,?,?,'x',?,?)",
+            [(sid, ts, f"chunk {n}", json.dumps({"chunk": n, "chunks": 2}), store.VERSION) for sid, n, ts in rows])
+        self.assertEqual([(e.source_id, e.title) for e in self.stored().entries], [("plain", "chunk 0"), ("late", "chunk 0")])
+
+    def test_a_name_given_as_often_as_another_goes_to_the_mail_stored_first(self):
+        for n, (day, name) in enumerate((("01", "Ann First"), ("02", "Ann Second"))):
+            self.add("mail", f"m{n}", f"2026-10-{day}", "t", f"From: {name} <ann@example.com>\n\nhello",
+                     {"account": "me@example.com", "participants": ["ann@example.com", "me@example.com"]})
+        self.assertEqual([g.name for g in self.stored().people.values()], ["Ann First"])
+
+    def test_the_catalog_reads_no_text_to_find_its_items(self):
+        # A row's metadata comes after its text, so asking every row whether it is a first chunk read the whole store:
+        # 25 seconds of a 5 GB one, on the first page after each ingest.
+        plan = [row[3] for row in self.db.execute("EXPLAIN QUERY PLAN " + catalog.FIRST_ROWS, (catalog.HEADER_CHARS,))]
+        read = [step for step in plan if re.match(r"(SCAN|SEARCH) (TABLE )?(docs|d|r)\b", step)]
+        self.assertGreaterEqual(len(read), 3, plan)
+        for step in read:
+            self.assertRegex(step, r"COVERING INDEX|INTEGER PRIMARY KEY|source_id=\?", plan)
+
     def test_an_item_masked_by_an_older_version_is_masked_again(self):
         secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD"
         self.add("notes", "n", "2026-09-01T10:00:00Z", "plain", "hello", {"path": "/n"})

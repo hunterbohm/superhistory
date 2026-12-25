@@ -378,7 +378,7 @@ class IsolationTest(PluginCase):
         many = [item(f"n{i}", f"Note {i}", "carrot") for i in range(5)]
         bad = item(SECRET, "Named by a token", "x")  # read as an item, and refused by the store
         self.write("odd", printing(*many, bad, final("1")))
-        with mock.patch.object(ingest, "COMMIT_EVERY", 2):
+        with mock.patch.object(ingest, "COMMIT_SECONDS", 0):
             self.assertEqual(self.ingest(odd=("odd", "")), 1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 0)
         self.assertIsNone(store.get_watermark(self.db, "odd", "m1"))

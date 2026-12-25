@@ -474,19 +474,19 @@ class SearchTest(TempDB):
         self.assertEqual(sorted(self.titles("otter", exclude_sources=("claude_code",))), ["mail", "note"])
         self.assertEqual(self.titles("otter", exclude_sources=("claude_code", "vault")), ["mail"])
         self.assertEqual(self.titles("otter", sources=("gmail", "vault"), exclude_sources=("vault",)), ["mail"])
-        # Excluding a notes source omits it from the notes lane too, so the TOP_ROWS fast path stays fast.
+        # Excluding a notes source omits it from the notes lane too, so the first rows still fill every list.
         for i in range(20):
             self.add(f"m{i}", f"otter report {i} " + "otter " * i, title=f"m{i}", source="gmail")
             self.add(f"l{i}", f"otter long {i}. " + "otter notes " * (300 + 40 * i), title=f"l{i}", source="gmail")
         total = self.db.execute('SELECT count(*) FROM docs_fts WHERE docs_fts MATCH \'"otter"\'').fetchone()[0]
-        self.assertGreater(total, 60, "more matching rows than TOP_ROWS so the cut is real")
+        self.assertGreater(total, 60, "more matching rows than FIRST_ROWS so the cut is real")
         with mock.patch.object(search, "CANDIDATES", 3), mock.patch.object(search, "NOTE_CANDIDATES", 3), \
-                mock.patch.object(search, "TOP_ROWS", 60), \
+                mock.patch.object(search, "FIRST_ROWS", 60), mock.patch.object(search, "TOP_ROWS", 60), \
                 mock.patch.object(search, "_grouped", wraps=search._grouped) as grouped:
             hits = search.search(self.db, "otter", types={"vault": "notes"}, exclude_sources=("vault",))
         self.assertTrue(hits)
         self.assertNotIn("vault", {h["source"] for h in hits})
-        self.assertEqual(grouped.call_count, 1)
+        grouped.assert_not_called()
 
     def test_search_stores_passes_exclude_sources(self):
         other = store.connect(os.path.join(self.tmp.name, "other-excl.sqlite"))
@@ -535,10 +535,10 @@ class SearchTest(TempDB):
         for query, kw in queries:
             with self.subTest(query=query, **kw), mock.patch.object(search, "CANDIDATES", 4), \
                     mock.patch.object(search, "NOTE_CANDIDATES", 3):
-                with mock.patch.object(search, "TOP_ROWS", 10 ** 9):
+                with mock.patch.object(search, "TOP_ROWS", 0):
                     full = [h["id"] for h in search.search(self.db, query, **kw)]
                 for top in (1, 3, 12):
-                    with mock.patch.object(search, "TOP_ROWS", top):
+                    with mock.patch.object(search, "FIRST_ROWS", top), mock.patch.object(search, "TOP_ROWS", 4 * top):
                         self.assertEqual([h["id"] for h in search.search(self.db, query, **kw)], full)
 
     def test_the_top_rows_alone_answer_a_search_whose_lists_fill(self):
@@ -546,12 +546,12 @@ class SearchTest(TempDB):
             self.add(f"long{i}", f"deploy step {i}. " + "deploy rollback notes " * (300 + 40 * i), title=f"long{i}")
             self.add(f"short{i}", f"deploy rollback {i} " + "deploy " * i, title=f"short{i}")
         with mock.patch.object(search, "CANDIDATES", 4):
-            with mock.patch.object(search, "TOP_ROWS", 10 ** 9):
+            with mock.patch.object(search, "TOP_ROWS", 0):
                 full = [h["id"] for h in search.search(self.db, "deploy rollback")]
-            with mock.patch.object(search, "TOP_ROWS", 90), \
+            with mock.patch.object(search, "FIRST_ROWS", 90), mock.patch.object(search, "TOP_ROWS", 90), \
                     mock.patch.object(search, "_grouped", wraps=search._grouped) as grouped:
                 self.assertEqual([h["id"] for h in search.search(self.db, "deploy rollback")], full)
-        self.assertEqual(grouped.call_count, 1, "one pass for both lists, no fallback to every row")
+        grouped.assert_not_called()  # the first rows fill every list, so the rest are not read
         self.assertEqual(dict(self.db.execute("SELECT kind, count(*) FROM docs GROUP BY kind")), {"doc": 20, "raw": 84},
                          "104 matching rows, more than the 90 kept, so the cut is real; the summaries rank below every raw row")
 
@@ -570,10 +570,11 @@ class SearchTest(TempDB):
         for i in range(12):
             self.add(f"same{i}", "zebra", title=f"same{i}", source="a")
         with mock.patch.object(search, "CANDIDATES", 2):
-            with mock.patch.object(search, "TOP_ROWS", 10 ** 9):
+            with mock.patch.object(search, "TOP_ROWS", 0):
                 full = [h["id"] for h in search.search(self.db, "zebra")]
             for top in (1, 2, 5):
-                with self.subTest(top=top), mock.patch.object(search, "TOP_ROWS", top):
+                with self.subTest(top=top), mock.patch.object(search, "FIRST_ROWS", top), \
+                        mock.patch.object(search, "TOP_ROWS", 4 * top):
                     self.assertEqual([h["id"] for h in search.search(self.db, "zebra")], full)
 
 class MainStoreCase(TempDB):

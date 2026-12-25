@@ -23,8 +23,9 @@ from typing import Tuple
 from urllib.parse import unquote, urlparse
 
 from kb.ai.cli import WORKDIR_PREFIX
-from kb.mask import clip, is_auth_code, mask, mask_all, typed_secrets
+from kb.mask import is_auth_code, mask, mask_all, typed_secrets
 from kb.sources import Gone, Item, Progress, SourceType, delegated, home_key
+from kb.sources._files import clip
 
 TOOL_CHARS = 300
 ERROR_CHARS = 800

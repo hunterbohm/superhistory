@@ -51,6 +51,12 @@ class HeaderTest(TempHome):
     def test_never_ingested(self):
         self.assertIn("Never ingested", self.header())
 
+    def test_during_the_first_ingest_the_header_says_records_are_missing_and_not_that_none_was_read(self):
+        store.store_item(self.db, "notes", "m1:a", "2026-10-18T10:00:00Z", "a", "text", {})
+        self.assertIn("1 rows. The first ingest has not finished", self.header())
+        self.ingested()
+        self.assertIn("Last ingest", self.header())
+
     def test_fresh_ingest_is_not_stale(self):
         store.set_watermark(self.db, store.STATE, "last_ingest", iso(timedelta(minutes=30)))
         line = self.header()
