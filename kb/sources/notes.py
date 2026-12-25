@@ -15,7 +15,8 @@ class Options:
     links: Literal["auto", "obsidian", "file"] = "auto"
     # Folders kept elsewhere, read as if they were at a path inside this one: {"07 - Agents" = "~/agents"}. Their
     # notes keep that path in their ids, headers and excludes, so a folder moved out of a vault reads as it did, and
-    # get only a path, not a link into the vault. A folder still at that path inside is read there instead.
+    # get only a path, not a link into the vault. A folder at that path inside is read too, and its notes come first:
+    # one that an old path or a sync tool makes again, empty or with one note, must not cost the moved ones.
     mounts: Dict[str, str] = field(default_factory=dict)
 
 
@@ -32,31 +33,47 @@ def _url(options):
 
 
 def _mounts(options):
-    """(folder, the path it is read at) for each mount whose path holds no folder inside this one."""
-    root = _root(options)
+    """(folder, the path it is read at) for each mount."""
     for inside, outside in sorted(options.mounts.items()):
         if os.path.isabs(inside) or ".." in inside.split("/") or not inside.strip("/"):
             raise ValueError(f"a mount's path must be a folder inside {options.path}: {inside!r}")
-        inside = inside.strip("/")
-        if not os.path.isdir(os.path.join(root, inside)):
-            yield os.path.expanduser(outside), inside
+        yield os.path.expanduser(outside), inside.strip("/")
+
+
+def _place_changed(root, inside, since):
+    """Whether a folder at a mount's path inside, or the nearest one above it, changed after `since`: a note deleted
+    there can uncover an older one in the mount."""
+    place = os.path.join(root, inside)
+    folders = [folder for folder, _, _ in os.walk(place)]
+    while not folders:
+        place = os.path.dirname(place)
+        folders = [place] if os.path.isdir(place) else []
+    return any(max(st.st_mtime, st.st_ctime) > since for st in map(os.stat, folders))
 
 
 def extract(run):
-    exts, label = tuple(run.options.extensions), os.path.basename(_root(run.options).rstrip("/"))
-    yield from _files.extract_tree(_root(run.options), run.since, run.excludes, exts, _url(run.options))
+    root, exts = _root(run.options), tuple(run.options.extensions)
+    label = os.path.basename(root.rstrip("/"))
+    yield from _files.extract_tree(root, run.since, run.excludes, exts, _url(run.options))
+    own = set(_files.live_ids(root, run.excludes, exts)) if run.options.mounts else ()
     for folder, inside in _mounts(run.options):
         if not run.excludes(inside) and os.path.isdir(folder):
-            yield from _files.extract_tree(folder, run.since, run.excludes, exts, prefix=inside, label=label)
+            since = None if run.since and _place_changed(root, inside, run.since) else run.since
+            for item in _files.extract_tree(folder, since, run.excludes, exts, prefix=inside, label=label):
+                if item.source_id not in own:
+                    yield item
 
 
 def live_ids(run):
-    """Every note's id. A mount whose folder is missing raises, as an unreadable folder does, so its notes are kept."""
+    """Every note's id. A mount whose folder is missing raises, as an unreadable folder does, so its notes are kept,
+    unless this folder has notes at that path: then it was not moved out yet."""
     exts = tuple(run.options.extensions)
-    ids = _files.live_ids(_root(run.options), run.excludes, exts)
+    own = _files.live_ids(_root(run.options), run.excludes, exts)
+    ids = set(own)
     for folder, inside in _mounts(run.options):
-        if not run.excludes(inside):
-            ids += _files.live_ids(folder, run.excludes, exts, prefix=inside)
+        moved = os.path.isdir(folder) or not any(i.startswith(f"{inside}/") for i in own)
+        if moved and not run.excludes(inside):
+            ids.update(_files.live_ids(folder, run.excludes, exts, prefix=inside))
     return ids
 
 
