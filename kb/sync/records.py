@@ -370,9 +370,13 @@ def read_summary(db, source, source_id):
     return {"of_hash": rows[0]["metadata"].get("of_hash", "") if rows else "", "rows": rows}
 
 
+def _mark_row(db, source, source_id, by):
+    return db.execute("SELECT new_source, new_source_id, at FROM supersedes WHERE source=? AND source_id=? AND marked_by=?",
+                      (source, source_id, by)).fetchone()
+
+
 def read_mark(db, source, source_id, by):
-    row = db.execute("SELECT new_source, new_source_id, at FROM supersedes WHERE source=? AND source_id=? AND marked_by=?",
-                     (source, source_id, by)).fetchone()
+    row = _mark_row(db, source, source_id, by)
     return {"by": by, "new": [row[0], row[1]] if row and row[0] is not None else None, "at": row[2] if row else ""}
 
 
@@ -401,7 +405,7 @@ def _own_digests(db, own):
 
 
 _READ = {"item": lambda db, s, i, m: read_item(db, s, i), "summary": lambda db, s, i, m: read_summary(db, s, i),
-         "supersede": read_mark}
+         "supersede": lambda db, s, i, m: read_mark(db, s, i, m) if _mark_row(db, s, i, m) else None}
 
 
 def changes(db, own):
@@ -409,7 +413,7 @@ def changes(db, own):
     digest or None).
 
     Read in one transaction. Records carry v=0 until the caller gives them versions, and one with text to read carries
-    no body: a first push has the whole store to send, so with_body() reads each as it is queued.
+    no body: a first push has the whole store to send, so as_now() reads each as it is queued.
     """
     db.execute("BEGIN")
     try:
@@ -435,12 +439,19 @@ def changes(db, own):
     return sorted(out, key=lambda c: KINDS[c[1].kind].order if c[1] else 0)
 
 
-def with_body(db, key, rec):
-    """A record of changes() with its body as the store holds it now, or None where the item has gone since. An item
-    written since then goes as it is now, and once more on the next push, as its digest is another."""
+_DIGEST = {"item": lambda b: b["meta"].get("hash"), "summary": lambda b: summary_digest(b["rows"]),
+           "supersede": lambda b: mark_digest(b["new"], b["at"])}
+
+
+def as_now(db, key, rec, digest):
+    """(record, digest) of a change with its body as the store holds it now, which may be newer than the list, or
+    (None, None) where the item, its summary or the mark has gone since: the next push says so."""
     if rec.body is None:
-        rec = dataclasses.replace(rec, body=_READ[key[0]](db, *key[1:]))
-    return rec if rec.body is not None else None
+        body = _READ[key[0]](db, *key[1:])
+        if not body or not body.get("rows", True):
+            return None, None
+        rec, digest = dataclasses.replace(rec, body=body), _DIGEST[key[0]](body)
+    return rec, digest
 
 
 def stage(db, changed, now_ms):
@@ -448,9 +459,9 @@ def stage(db, changed, now_ms):
     queued = 0
     for key, rec, digest in changed:
         if rec is not None:
-            rec = with_body(db, key, rec)
+            rec, digest = as_now(db, key, rec, digest)
             if rec is None:
-                continue  # the next push sees that it is gone
+                continue
             rec = dataclasses.replace(rec, v=next_version(state.version(db, key), now_ms))
             state.set_version(db, key, rec.v, gone=rec.kind == "gone")
             if rec.kind == "supersede":

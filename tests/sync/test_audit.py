@@ -30,8 +30,8 @@ def leaves(db, own, sent=None):
     out = []
     with mock.patch.object(state, "sent", sent or state.sent):
         changed = records.changes(db, own)
-    for key, rec, _ in changed:
-        sent = records.outgoing_record(records.with_body(db, key, rec), db) if rec else None
+    for key, rec, digest in changed:
+        sent = records.outgoing_record(records.as_now(db, key, rec, digest)[0], db) if rec else None
         if sent:
             out.append(records.to_wire(sent))
     return out
