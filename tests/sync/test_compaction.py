@@ -1,6 +1,7 @@
 import argparse
 import collections
 import contextlib
+import errno
 import io
 import itertools
 import os
@@ -11,7 +12,7 @@ from unittest import mock
 
 from kb import store
 from kb.sync import cli
-from kb.sync import pack, records, relay, state
+from kb.sync import keys, pack, records, relay, state
 from kb.sync.client import COMPACT_PACKS, MAX_PASSED, PARTS, Frozen, missing_notice
 from kb.sync.keys import Refused
 
@@ -101,7 +102,7 @@ class CompactionTest(unittest.TestCase):
                 self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
                 for name in os.listdir(folder):
                     with open(os.path.join(folder, name), "rb") as fh:
-                        self.assertTrue(fh.read().startswith(b"age-encryption.org/"), "kept sealed, as the relay served it")
+                        self.assertEqual(fh.readline(), b"age-encryption.org/v1\n", "kept sealed, as served")
         else:
             self.fail("the snapshot never arrived")
         self.assertGreater(dropped, 1)
@@ -123,6 +124,31 @@ class CompactionTest(unittest.TestCase):
             fh.truncate(100)
         self.assertIsNone(c.sync().stalled)
         self.assertEqual([asked[int(cut)], *{asked[int(name)] for name in others}], [2, 1])
+        self.assertEqual(rows(c.db), rows(a.db))
+
+    def test_kept_parts_give_back_their_room_on_a_full_disk_and_before_the_store_is_written(self):
+        a, c, asked = self.snapshot_of_many_parts()
+        write, kept_at = keys.write_private, []
+
+        def full_at_the_fifth(path, data):
+            if PARTS in path and sum(asked.values()) == 5:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            write(path, data)
+
+        def look():
+            if sum(asked.values()) == 6:  # the sixth part is asked for right after the fifth could not be kept
+                kept_at.append(self.parts_kept(c))
+            return False
+        self.drop(look)
+        apply = records.apply
+
+        def writes(*args):
+            kept_at.append(self.parts_kept(c))
+            return apply(*args)
+        with mock.patch.object(keys, "write_private", full_at_the_fifth), \
+                mock.patch.object(records, "apply", side_effect=writes):
+            self.assertIsNone(c.sync().stalled)
+        self.assertEqual(kept_at[:2], [[], []])
         self.assertEqual(rows(c.db), rows(a.db))
 
     def test_a_refused_snapshot_leaves_no_part_behind(self):

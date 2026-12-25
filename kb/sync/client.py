@@ -744,9 +744,11 @@ class SyncClient:
                 return self._open(p, fh.read())
         blob = self.relay.pack(p["seq"])
         pk = self._open(p, blob)
-        with contextlib.suppress(OSError):  # a full disk: the pull goes on without keeping it
+        try:
             os.makedirs(folder, mode=0o700, exist_ok=True)
             keys.write_private(path, blob)
+        except OSError:  # a full disk: the parts give their room back, and the pull goes on without them
+            self._drop_parts()
         return pk
 
     def _drop_parts(self, but=None):
@@ -1006,12 +1008,10 @@ class SyncClient:
         chain."""
         self._drop_parts(but=snap["id"])
         try:
-            skipped = self._take_snapshot(snap, adopting)
+            return self._take_snapshot(snap, adopting)
         except Refused:
             self._drop_parts()  # a part kept may be why, so the next sync asks the relay for them all
             raise
-        self._drop_parts()
-        return skipped
 
     def _take_snapshot(self, snap, adopting):
         listed, parts = self.relay.snapshot_parts(snap["id"]), []
@@ -1052,6 +1052,7 @@ class SyncClient:
         # install id, such as one removed with its items kept that joined again as itself.
         keep = frozenset(self._author(a)["prefix"] for a, (d, _) in heads.items() if d > listed.get(a, (0, ""))[0])
         recs = [r for pk in parts for r in pk.records]
+        self._drop_parts()  # all of them passed and are in memory, and the store may need their room on the disk
         with state.tx(self.db):
             skipped = 0
             if behind:

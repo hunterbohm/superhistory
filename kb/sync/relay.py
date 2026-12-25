@@ -314,6 +314,8 @@ def _read(resp):
     body = resp.read(MAX_ANSWER + 1)
     if len(body) > MAX_ANSWER:
         raise ValueError("answer too large")
+    if getattr(resp, "length", None):  # what the server said would still come; read(n) does not raise for it
+        raise http.client.IncompleteRead(body)
     return body
 
 

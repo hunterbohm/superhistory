@@ -210,6 +210,18 @@ class Dripping:
         self.thread.join(10)
 
 
+class CutOffTest(unittest.TestCase):
+    def test_an_answer_that_ends_before_its_length_is_a_failed_request(self):
+        for status in (b"200 OK", b"500 Oops"):
+            server = Dripping(b"HTTP/1.1 " + status + b"\r\nContent-Length: 100\r\n\r\nhalf of it")
+            self.addCleanup(server.close)
+            with self.assertRaises(relay.TransportError):
+                relay.HttpTransport(server.url, timeout=5).request("GET", "/sync/packs/1")
+        whole = Dripping(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhalf")
+        self.addCleanup(whole.close)
+        self.assertEqual(relay.HttpTransport(whole.url, timeout=5).request("GET", "/sync/packs/1"), (200, b"half"))
+
+
 class RequestDeadlineTest(unittest.TestCase):
     """A server that keeps sending, a byte or a line at a time, never holds a request past its deadline."""
 
