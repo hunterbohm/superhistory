@@ -352,10 +352,27 @@ class MountsTest(NotesCase):
         live = ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside}))
         self.assertEqual(sorted(live), ["Agents/Workspaces/cc/AGENTS.md", "Areas/a.md"])
 
-    def test_a_folder_still_inside_is_read_there(self):
-        write(self.root, "Agents/inside.md", "here")
+    def test_a_folder_also_inside_is_read_too_and_its_notes_come_first(self):
+        write(self.root, "Agents/both.md", "here")
+        write(self.outside, "both.md", "there")
         write(self.outside, "outside.md", "there")
-        self.assertEqual(set(self.events({"Agents": self.outside})), {"Agents/inside.md"})
+        items = self.events({"Agents": self.outside})
+        self.assertEqual({i: item.content.rpartition("\n")[2] for i, item in items.items()},
+                         {"Agents/both.md": "here", "Agents/outside.md": "there"})
+        live = ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside}))
+        self.assertEqual(sorted(live), ["Agents/both.md", "Agents/outside.md"])
+
+    def test_a_folder_made_again_inside_prunes_no_moved_note(self):
+        """An agent with the old path, or a sync tool, makes the folder again: empty at first, then with a note."""
+        write(self.outside, "Workspaces/cc/AGENTS.md", "walrus rules", mtime=time.time() - 3600)
+        db, source = self.database(), mounted(self.root, {"Agents": self.outside})
+        ingest.run_unit(db, source, "m1", ingest.LocalReader(), LOG, "m1:")
+        os.makedirs(os.path.join(self.root, "Agents/Workspaces/old"))
+        ingest.run_unit(db, source, "m1", ingest.LocalReader(), LOG, "m1:")
+        self.assertEqual(self.stored(db), {"m1:Agents/Workspaces/cc/AGENTS.md"})
+        write(self.root, "Agents/stray.md", "stray")
+        ingest.run_unit(db, source, "m1", ingest.LocalReader(), LOG, "m1:")
+        self.assertEqual(self.stored(db), {"m1:Agents/Workspaces/cc/AGENTS.md", "m1:Agents/stray.md"})
 
     def test_notes_moved_out_keep_their_ids_and_nothing_is_pruned_or_doubled(self):
         write(self.root, "Areas/a.md", "inside", mtime=time.time() - 3600)
