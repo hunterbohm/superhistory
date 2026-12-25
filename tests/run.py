@@ -273,7 +273,7 @@ def _ran(output):
 def _run_one(names, label):
     """Starts `python -m unittest` on names; never with none, since that would discover the whole suite."""
     assert names, "an empty worker would run the whole suite"
-    return subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=ROOT, stdout=subprocess.PIPE,
+    return subprocess.Popen([sys.executable, "-m", "unittest", *(["--durations", "0"] if sys.version_info >= (3, 12) else []), *names], cwd=ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace"), label, len(names)
 
 
