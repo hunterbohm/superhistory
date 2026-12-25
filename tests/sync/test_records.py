@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import tempfile
 import unittest
 
@@ -314,6 +315,56 @@ class StoreToStoreTest(unittest.TestCase):
         self.assertEqual(records.read_item(self.b, "notes", f"{A}:n.md")["rows"], ["the first text"],
                          "a skipped record leaves the older item as it was")
         self.assertEqual(state.version(self.b, ("item", "notes", f"{A}:n.md", ""))[0], 1)
+
+
+class ChangesTest(unittest.TestCase):
+    """What a push finds to send."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = connect(os.path.join(tmp.name, "a.sqlite"))
+        self.addCleanup(self.db.close)
+        state.init(self.db)
+
+    def test_every_write_is_found_with_the_ids_checked_before_or_not(self):
+        ids_ = [f"{A}:{n}" for n in range(6)] + [f"{A}@laptop:n", f"{B}:n", "notes:n"]
+        found, now = 0, 1_700_000_000_000
+        for seed in range(4):
+            rnd = random.Random(seed)
+
+            def write():
+                sid, text = rnd.choice(ids_), rnd.choice(("one", "two", "line of text\n" * 500))
+                meta = {"path": rnd.choice(("a.md", "b.md")), "host": "laptop"}
+                rnd.choice((
+                    lambda: store.store_item(self.db, "notes", sid, "2026-10-01", "T", text, meta),
+                    lambda: store.store_item(self.db, "notes", sid, "2026-10-01", "T", text, meta),
+                    lambda: store.delete_item(self.db, "notes", sid),
+                    lambda: records.item_exists(self.db, "notes", sid) and put_summary(
+                        self.db, "notes", sid, "h", [("atom", "F", rnd.choice(("a fact", "another")))]),
+                    lambda: self.db.execute("DELETE FROM docs WHERE kind='atom' AND source_id=?", (sid,)),
+                    lambda: self.db.execute("UPDATE docs SET content=content || '.' WHERE kind='atom' AND source_id=?", (sid,)),
+                    lambda: store.mark_superseded(self.db, "notes", sid, ("notes", rnd.choice(ids_)), rnd.choice((A, B))),
+                    lambda: store.clear_superseded(self.db, "notes", sid, A)))()
+            for _ in range(50):
+                write()
+                changed, all_checked = (records.changes(self.db, A, checked) for checked in (True, False))
+                self.assertEqual({c[0]: c for c in changed}, {c[0]: c for c in all_checked})
+                found += bool(changed)
+                if rnd.random() < .3:
+                    now += 1000
+                    with state.tx(self.db):
+                        records.stage(self.db, changed, now)
+                    self.assertEqual(records.changes(self.db, A, True), [])
+        self.assertGreater(found, 80, "the writes made changes to find")
+
+    def test_finding_changes_reads_no_text_but_that_of_summaries(self):
+        for sql in (records.ITEM_DIGESTS, records.SUMMARY_ROWS):
+            plan = [row[3] for row in self.db.execute("EXPLAIN QUERY PLAN " + sql, records.owned_args(A))]
+            reads = [step for step in plan if step.startswith(("SCAN", "SEARCH"))]
+            self.assertTrue(reads)
+            for step in reads:
+                self.assertRegex(step, "COVERING INDEX|INTEGER PRIMARY KEY", plan)
 
 
 if __name__ == "__main__":
