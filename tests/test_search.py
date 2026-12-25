@@ -22,6 +22,10 @@ MINE, THEIRS = "c-aaaaaaaaaaaaa", "c-bbbbbbbbbbbbb"
 
 class TempDB(unittest.TestCase):
     def setUp(self):
+        # No source is a notes source unless a test says so, whatever config an earlier test in this process has read.
+        types = mock.patch.object(search, "_TYPES", {})
+        types.start()
+        self.addCleanup(types.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(self.tmp.name, "data", "superhistory.sqlite")
