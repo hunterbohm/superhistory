@@ -1299,7 +1299,7 @@ class RebuildMarksTest(TempHome):
         self.assertIn("could not carry the supersede marks over (disk I/O error)", err)
         self.assertIn("is kept as it was", err)
         self.assertEqual(self.marks(), before)
-        self.assertNotIn("kb.sqlite.rebuild", os.listdir(os.path.dirname(self.path)))
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.path)) if "rebuild" in n], [], "no half-made store")
 
     def test_a_rebuild_with_no_marks_names_none(self):
         code, out, err = self.run_kb("rebuild")
