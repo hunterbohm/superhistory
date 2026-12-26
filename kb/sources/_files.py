@@ -95,15 +95,19 @@ def walk(root, excluded, exts, since=None, complete=False, prefix=""):
                 yield from scan(e.path, erel, touched or newer(e.stat(), since))
             elif e.name.endswith(exts):
                 st = e.stat()
-                if st.st_size <= MAX_BYTES:
-                    yield e.path, erel, st, touched or newer(st, since)
+                yield e.path, erel, st, touched or newer(st, since)
     yield from scan(root, prefix, newer(os.stat(root), since))
 
 
-def extract_tree(root, since, excluded, exts, url=None, prefix="", label=None):
+def extract_tree(root, since, excluded, exts, large, url=None, prefix="", label=None):
+    """An Item for each wanted file that changed. The relative path of each file over MAX_BYTES, changed or not, is
+    added to the set `large` instead."""
     started = time.time() - 60
     label = label or os.path.basename(root.rstrip("/"))
     for path, rel, st, changed in walk(root, excluded, exts, since, prefix=prefix):
+        if st.st_size > MAX_BYTES:
+            large.add(rel)
+            continue
         if not changed:
             continue
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -120,4 +124,5 @@ def extract_tree(root, since, excluded, exts, url=None, prefix="", label=None):
 
 
 def live_ids(root, excluded, exts, prefix=""):
-    return [rel for _, rel, _, _ in walk(root, excluded, exts, complete=True, prefix=prefix)]
+    """{relative path: size} of every wanted file, one over MAX_BYTES too, so a copy stored before it grew is kept."""
+    return {rel: st.st_size for _, rel, st, _ in walk(root, excluded, exts, complete=True, prefix=prefix)}

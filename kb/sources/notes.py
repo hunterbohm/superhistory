@@ -1,10 +1,14 @@
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Dict, Literal, Tuple
 from urllib.parse import quote
 
+from kb.mask import masked_log
 from kb.sources import SourceType
 from kb.sources import _files
+
+LOG = masked_log(logging.getLogger("kb.notes"))
 
 
 @dataclass(frozen=True)
@@ -54,24 +58,29 @@ def _place_changed(root, inside, since):
 def extract(run):
     root, exts = _root(run.options), tuple(run.options.extensions)
     label = os.path.basename(root.rstrip("/"))
-    yield from _files.extract_tree(root, run.since, run.excludes, exts, _url(run.options))
+    large = set()
+    yield from _files.extract_tree(root, run.since, run.excludes, exts, large, _url(run.options))
     own = set(_files.live_ids(root, run.excludes, exts)) if run.options.mounts else ()
     for folder, inside in _mounts(run.options):
         if not run.excludes(inside) and os.path.isdir(folder):
             since = None if run.since and _place_changed(root, inside, run.since) else run.since
-            for item in _files.extract_tree(folder, since, run.excludes, exts, prefix=inside, label=label):
+            for item in _files.extract_tree(folder, since, run.excludes, exts, large, prefix=inside, label=label):
                 if item.source_id not in own:
                     yield item
+    if large:
+        LOG.warning("%s: skipped %d note%s over %s bytes; a copy stored before one grew is kept", run.options.path,
+                    len(large), "s" if len(large) != 1 else "", f"{_files.MAX_BYTES:,}")
 
 
 def live_ids(run):
     """Every note's id. A mount whose folder is missing raises, as an unreadable folder does, so its notes are kept,
-    unless this folder has notes at that path: then it was not moved out yet."""
+    unless this folder has notes that are read at that path: then it was not moved out yet."""
     exts = tuple(run.options.extensions)
     own = _files.live_ids(_root(run.options), run.excludes, exts)
     ids = set(own)
     for folder, inside in _mounts(run.options):
-        moved = os.path.isdir(folder) or not any(i.startswith(f"{inside}/") for i in own)
+        moved = os.path.isdir(folder) or not any(
+            i.startswith(f"{inside}/") and size <= _files.MAX_BYTES for i, size in own.items())
         if moved and not run.excludes(inside):
             ids.update(_files.live_ids(folder, run.excludes, exts, prefix=inside))
     return ids

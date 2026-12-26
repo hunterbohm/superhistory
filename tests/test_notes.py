@@ -173,10 +173,10 @@ class ReadingTest(NotesCase):
         write(self.root, "a/ok.md", "fine")
         with open(os.path.join(self.root, "a", "latin.md"), "wb") as fh:
             fh.write(b"caf\xe9 au lait")
-        got = self.items()
+        with self.assertLogs("kb.notes", "WARNING"):
+            got = self.items()
         self.assertEqual(set(got), {"a/ok.md", "a/latin.md"})
         self.assertIn("au lait", got["a/latin.md"].content)
-        self.assertNotIn("a/huge.md", self.live())
 
     def test_symlinks_are_not_followed(self):
         outside = os.path.join(self.tmp.name, "outside")
@@ -305,6 +305,27 @@ class IngestNotesTest(NotesCase):
         os.remove(os.path.join(self.root, "a/one.md"))
         self.run_unit(db)
         self.assertEqual(self.stored(db), {"m1:a/two.md"})
+
+    def test_a_note_that_grows_over_the_limit_keeps_its_stored_copy_until_it_is_deleted(self):
+        for name in ("grows", "grows too", "goes", "stays"):
+            write(self.root, f"a/{name}.md", f"walrus {name}")
+        db = self.database()
+        self.run_unit(db)
+        for name in ("grows", "grows too"):
+            write(self.root, f"a/{name}.md", "x" * 1_000_001)
+        os.remove(os.path.join(self.root, "a/goes.md"))
+        for _ in range(2):
+            with self.assertLogs("kb.notes", "WARNING") as logged:
+                self.run_unit(db)
+            self.assertEqual([r.getMessage() for r in logged.records], [
+                f"{self.root}: skipped 2 notes over 1,000,000 bytes; a copy stored before one grew is kept"])
+            self.assertEqual(self.stored(db), {"m1:a/grows.md", "m1:a/grows too.md", "m1:a/stays.md"})
+        self.assertEqual(len(search.search(db, "walrus", sources=("notes",))), 3)
+        os.remove(os.path.join(self.root, "a/grows too.md"))
+        write(self.root, "a/grows.md", "small again")
+        self.run_unit(db)
+        self.assertEqual(self.stored(db), {"m1:a/grows.md", "m1:a/stays.md"})
+        self.assertEqual(len(search.search(db, "small again", sources=("notes",))), 1)
 
     def test_a_note_added_to_an_excluded_folder_later_is_not_stored(self):
         write(self.root, "Areas/a.md", "public")
@@ -440,6 +461,20 @@ class MountsTest(NotesCase):
                 f'mounts = {{ "Agents" = {json.dumps(self.outside)} }}\n')
         self.assertEqual(ingest.run(db, config.parse(text), LOG), 1)
         self.assertEqual(self.stored(db), {"m1:Areas/a.md", "m1:Agents/b.md"})
+
+    def test_notes_over_the_limit_inside_and_in_a_mount_are_counted_in_one_warning(self):
+        write(self.root, "Areas/a.md", "x" * 1_000_001)
+        write(self.outside, "b.md", "x" * 1_000_001)
+        with self.assertLogs("kb.notes", "WARNING") as logged:
+            self.assertEqual(self.events({"Agents": self.outside}), {})
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("skipped 2 notes", logged.records[0].getMessage())
+
+    def test_a_note_over_the_limit_at_a_missing_mounts_path_prunes_nothing(self):
+        """Such a note is not read, so it does not say that the folder was never moved out."""
+        write(self.root, "Agents/huge.md", "x" * 1_000_001)
+        with self.assertRaises(FileNotFoundError):
+            ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside}))
 
     def test_a_mount_must_name_a_folder_inside(self):
         for bad in ("../elsewhere", "/abs", ""):
