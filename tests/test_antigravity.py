@@ -16,7 +16,8 @@ LOG.addHandler(logging.NullHandler())
 LOG.propagate = False
 
 
-def make_summaries_db(app_dir, rows):
+def make_summaries_db(app_dir, rows, changed=None):
+    """`changed` is each row's last_modified_time; without it the table has no such column."""
     os.makedirs(app_dir, exist_ok=True)
     path = os.path.join(app_dir, "conversation_summaries.db")
     db = sqlite3.connect(path)
@@ -32,6 +33,9 @@ def make_summaries_db(app_dir, rows):
             "INSERT INTO conversation_summaries(conversation_id, title, workspace_uris, parent_conversation_id, "
             "nesting_depth) VALUES (?, ?, ?, ?, ?)", row
         )
+    if changed:
+        db.execute("ALTER TABLE conversation_summaries ADD COLUMN last_modified_time datetime")
+        db.execute("UPDATE conversation_summaries SET last_modified_time=?", (changed,))
     db.commit()
     db.close()
     return path
@@ -184,6 +188,37 @@ class ReadingTest(AntigravityCase):
         hits = search.search(db, "zebra stripes")
         self.assertEqual([h["source"] for h in hits], ["antigravity"])
         self.assertEqual(hits[0]["title"], "Zebra Debug")
+
+    def test_a_summary_row_that_changes_after_the_transcript_stopped_brings_the_session_back(self):
+        now = time.time()
+        for sid in ("renamed", "private", "still"):
+            self.write_session(sid, turns(f"debug the {sid} zebra"), mtime=now - 7200)
+        cfg = config.parse(f'machine = "m1"\n[sources.antigravity]\nroots = [{json.dumps(self.root)}]\n'
+                           'exclude = ["~/code/private-client"]\n')
+        db = store.connect(os.path.join(self.tmp.name, "kb.sqlite"))
+        self.addCleanup(db.close)
+
+        def titles():
+            self.assertEqual(ingest.run(db, cfg, LOG, with_summaries=False), 0)
+            return dict(db.execute("SELECT source_id, title FROM docs WHERE source='antigravity'"))
+        self.assertEqual(titles(), {f"m1:{sid}": f"debug the {sid} zebra" for sid in ("renamed", "private", "still")})
+        # As Antigravity writes it, with nine digits of a second.
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S.123456789+00:00", time.gmtime(now + 5))
+        make_summaries_db(self.root, [
+            ("renamed", "Zebra Debug", '["file:///work/app"]', "", 0),
+            ("private", "Client Work", json.dumps([f"file://{self.home}/code/private-client"]), "", 0),
+        ], stamp)
+        self.assertEqual(titles(), {"m1:renamed": "Zebra Debug", "m1:still": "debug the still zebra"})
+
+    def test_a_summary_row_with_an_old_time_or_none_that_reads_brings_nothing_back(self):
+        now = time.time()
+        for n, stamp in enumerate(("2026-01-01 10:00:00.5+00:00", "0001-01-01 00:00:00+00:00", "soon", None)):
+            root = os.path.join(self.tmp.name, f"app{n}")
+            self.write_session("s1", turns("debug zebra"), root=root, mtime=now - 7200)
+            make_summaries_db(root, [("s1", "Zebra Debug", "[]", "", 0)], stamp)
+            with self.subTest(stamp=stamp):
+                self.assertEqual(self.items(since=now - 3600, roots=(root,)), {})
+                self.assertEqual(self.items(roots=(root,))["s1"].title, "Zebra Debug")
 
     def test_without_summaries_db_uses_first_prompt_and_preserves_line_separators(self):
         records = turns("first\u2028second\x85third\nsecond line", reply="done\u2029now")

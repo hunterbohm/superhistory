@@ -213,10 +213,6 @@ def item(notion, page, settings):
     return out
 
 
-def state_file(token):
-    return os.path.join(os.getcwd(), ".notion-state-" + hashlib.sha256(token.encode()).hexdigest()[:12] + ".json")
-
-
 def load_state(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -265,8 +261,11 @@ def main():
     overlap = datetime.timedelta(minutes=int(settings.get("overlap_minutes", 10)))
     every = datetime.timedelta(days=float(settings.get("resweep_days", 7)))
     started = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    path = state_file(secrets["token"])
-    raw_mark, _, raw_swept = (since or "").partition("|")
+    raw_mark, raw_swept, key = ((since or "").split("|") + ["", ""])[:3]
+    # The state file is named after the token the first run had, and the watermark keeps that name, so the ids are still
+    # found after the token is replaced. A watermark from an older version of this plug-in has none.
+    key = key or hashlib.sha256(secrets["token"].encode()).hexdigest()[:12]
+    path = os.path.join(os.getcwd(), f".notion-state-{key}.json")
     mark = parse_time(raw_mark) if raw_mark else None
     swept = parse_time(raw_swept) if raw_swept else None
     state = load_state(path) if since else {"ids": set(), "seen": set(), "sweeping": False}
@@ -318,7 +317,7 @@ def main():
         elif not mark:
             mark = started - overlap
     save_state(path, state)
-    print(json.dumps({"watermark": mark.strftime(STAMP) + "|" + (swept or started).strftime(STAMP)}))
+    print(json.dumps({"watermark": f"{mark.strftime(STAMP)}|{(swept or started).strftime(STAMP)}|{key}"}))
 
 
 if __name__ == "__main__":

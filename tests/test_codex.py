@@ -209,6 +209,19 @@ class ReadingTest(CodexCase):
         self.assertEqual({sid: item.meta.get("subagent", False) for sid, item in self.items().items()},
                          {sids[0]: False, sids[1]: True, sids[2]: True, sids[3]: True, sids[4]: True})
 
+    def test_a_part_whose_text_is_null_is_left_out_and_every_session_is_read(self):
+        lines = conversation(prompt="count the heron nests")
+        lines[2:2] = [rec(3, "response_item", msg("assistant", None, "output_text")),
+                      rec(4, "response_item", {"type": "function_call_output", "output": [
+                          {"type": "input_text", "text": None}, {"type": "input_text", "text": "four"}]})]
+        self.write(f"sessions/2026/06/03/rollout-a-{SID}.jsonl", lines)
+        other = SID[:-1] + "2"
+        self.write(f"sessions/2026/06/03/rollout-b-{other}.jsonl", conversation(sid=other))
+        got = self.items()
+        self.assertEqual(set(got), {SID, other})
+        self.assertTrue(got[SID].content.endswith(
+            "USER: count the heron nests\n\nRESULT: four\n\nASSISTANT: Looking at it now."))
+
     def test_missing_roots_and_bad_lines_are_harmless(self):
         self.assertEqual(self.items(), {})
         lines = conversation()

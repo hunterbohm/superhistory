@@ -183,6 +183,17 @@ class ReadingTest(ClaudeCodeCase):
         self.assertNotIn("k" * 400, content)
         self.assertIn(" …", content)
 
+    def test_a_part_whose_text_is_null_is_left_out_and_every_session_is_read(self):
+        records = turns("null", "count the heron nests")
+        records.insert(1, {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": None},
+            {"type": "tool_result", "content": [{"type": "text", "text": None}, {"type": "text", "text": "four"}]}]}})
+        self.write("p/null.jsonl", records)
+        self.write("p/other.jsonl", turns("other", "go"))
+        got = self.items()
+        self.assertEqual(set(got), {"null", "other"})
+        self.assertTrue(got["null"].content.endswith("USER: count the heron nests\n\nRESULT: four\n\nASSISTANT: On it."))
+
     def test_a_tool_input_written_as_json_shows_no_secret(self):
         # An input with no field superhistory shows is written as JSON, where a line break reads "\\n" and a quote \\".
         records = turns("j", "go")

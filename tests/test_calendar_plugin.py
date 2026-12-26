@@ -1,6 +1,8 @@
+import datetime
 import json
 import os
 import unittest
+from unittest import mock
 
 from kb import search, store
 from kb.sources import plugin
@@ -8,6 +10,7 @@ from tests.fake_http import FakeServer
 from tests.test_plugin import PluginCase, SECRET
 
 NAME = "cal"
+START = datetime.datetime.now(datetime.timezone.utc)
 
 
 def event(eid, summary, updated="2026-11-01T10:00:00.000Z", **extra):
@@ -15,6 +18,15 @@ def event(eid, summary, updated="2026-11-01T10:00:00.000Z", **extra):
             "htmlLink": f"https://calendar.example/event/{eid}",
             "start": {"dateTime": "2026-11-10T09:00:00-06:00"}, "end": {"dateTime": "2026-11-10T10:00:00-06:00"},
             **extra}
+
+
+def ago(days):
+    """The time `days` before now, or after it when `days` is negative, as Google writes it."""
+    return (START - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def at(days):
+    return {"start": {"dateTime": ago(days)}, "end": {"dateTime": ago(days)}}
 
 
 class CalendarCase(PluginCase):
@@ -53,7 +65,14 @@ class CalendarCase(PluginCase):
         return [r for r in self.server.requests if r.path.endswith("/events")]
 
     def watermark(self):
-        return json.loads(store.get_watermark(self.db, NAME, "m1"))
+        return json.loads(store.get_watermark(self.db, NAME, "m1")).split("|")[0]
+
+    def window_end(self):
+        return json.loads(store.get_watermark(self.db, NAME, "m1")).split("|")[1]
+
+    def set_watermark(self, mark):
+        store.set_watermark(self.db, NAME, "m1", json.dumps(mark))
+        self.db.commit()
 
 
 class ReadingTest(CalendarCase):
@@ -143,6 +162,86 @@ class WatermarkTest(CalendarCase):
         self.ingest(cfg)
         self.assertEqual(self.titles("Narwhal"), ["Planning moved"])
         self.assertEqual(self.titles("Planning"), ["Planning moved"])
+
+
+class WindowTest(CalendarCase):
+    """The fake Google here keeps to timeMin, timeMax and updatedMin, and refuses an updatedMin over `limit` days old."""
+
+    def setUp(self):
+        super().setUp()
+        self.limit = 28
+        self.all = [event("old", "Pelican review", updated=ago(40), **at(-3)),
+                    event("far", "Heron weekly", updated=ago(41), **at(-370))]
+
+    def answer(self, seen):
+        return self.answer_events(seen) if seen.path.endswith("/events") else super().answer(seen)
+
+    def answer_events(self, seen):
+        low, high, since = (seen.query.get(k, [""])[0] for k in ("timeMin", "timeMax", "updatedMin"))
+        if low >= high:
+            return 400, {"error": {"errors": [{"reason": "timeRangeEmpty"}]}}
+        if since and since < ago(self.limit):
+            return 410, {"error": {"errors": [{"reason": "updatedMinTooLongAgo"}]}}
+        return 200, {"items": [e for e in self.all if e["updated"] >= since and e["end"]["dateTime"] > low
+                               and e["start"]["dateTime"] < high]}
+
+    def full_reads(self):
+        return [r for r in self.event_requests() if "updatedMin" not in r.query and r.query["timeMin"][0] < ago(300)]
+
+    def test_a_watermark_google_calls_too_old_leads_to_one_full_read_in_the_same_run(self):
+        cfg = self.cfg()
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(self.watermark(), ago(40), "the calendar was quiet, so the newest change is old")
+        self.all.append(event("new", "Egret lunch", updated=ago(1), **at(-2)))
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(self.titles("egret"), ["Egret lunch"])
+        self.assertEqual(len(self.full_reads()), 2)
+        self.assertGreater(self.watermark(), ago(1))
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(len(self.full_reads()), 2, "the watermark is no longer too old")
+
+    def test_a_410_to_the_full_read_too_fails_the_run(self):
+        cfg = self.cfg()
+        self.ingest(cfg)
+        mark, before = self.watermark(), len(self.event_requests())
+        gone = (410, {"error": {"errors": [{"reason": "updatedMinTooLongAgo"}]}})
+        with mock.patch.object(self, "answer_events", lambda seen: gone):
+            self.assertEqual(self.ingest(cfg), 1)
+        self.assertIn("410", self.failing()[f"{NAME}@m1"])
+        self.assertEqual(self.watermark(), mark)
+        self.assertLessEqual(len(self.event_requests()) - before, 3)
+
+    def test_an_event_that_comes_into_the_window_later_is_read(self):
+        self.limit = 1000
+        cfg = self.cfg()
+        self.ingest(cfg)
+        self.assertEqual(self.titles("heron"), [])
+        self.set_watermark(f"{self.watermark()}|{ago(-355)}")  # as a run 10 days ago left it
+        self.all[1].update(at(-360))
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(self.titles("heron"), ["Heron weekly"])
+        self.assertEqual(len(self.full_reads()), 1)
+        self.assertGreater(self.window_end(), ago(-364))
+
+    def test_the_watermark_of_an_older_version_is_accepted_and_what_it_missed_is_read(self):
+        self.limit = 1000
+        cfg = self.cfg()
+        self.ingest(cfg)
+        self.set_watermark(ago(20))
+        self.all[1].update(at(-360))
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(self.titles("heron"), ["Heron weekly"])
+        self.assertEqual(self.watermark(), ago(20))
+        self.ingest(cfg)
+        self.assertEqual(len(self.full_reads()), 2, "one for the first run and one for the older watermark")
+
+    def test_a_window_that_ends_before_the_last_one_asks_for_no_empty_range(self):
+        cfg = self.cfg()
+        self.ingest(cfg)
+        ahead = ago(-400)  # a run with the clock ahead
+        self.set_watermark(f"{ago(1)}|{ahead}")
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual(self.window_end(), ahead)
 
 
 class CancelledTest(CalendarCase):

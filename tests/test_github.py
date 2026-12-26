@@ -226,6 +226,19 @@ class GitHubSourceTest(GitHubCase):
         self.assertEqual(self.read(since=self.now - 2 * DAY, exclude=("acme-co/internal",)), [Progress(self.now)])
         self.assertEqual(self.gh.views(), [])
 
+    def test_one_byte_that_is_not_text_costs_that_character_and_not_the_run(self):
+        self.gh.add(3, self.now - DAY, title="Heron nests", body="four MARK found")
+        self.gh.add(4, self.now - DAY, title="Pelican budget")
+        script = os.path.join(self.tmp, "gh-bad-byte")
+        with open(script, "w") as fh:
+            fh.write(f"#!{sys.executable}\nimport subprocess, sys\n"
+                     f"out = subprocess.run([{self.gh.path!r}, *sys.argv[1:]], stdout=subprocess.PIPE).stdout\n"
+                     "sys.stdout.buffer.write(out.replace(b'MARK', b'\\xff'))\n")
+        os.chmod(script, 0o755)
+        found = self.read(since=self.now - 2 * DAY, gh=script)
+        self.assertEqual([i.source_id for i in found], [f"{REPO}#3", f"{REPO}#4"])
+        self.assertIn("four \ufffd found", found[0].content)
+
     def test_a_missing_gh_binary_is_an_error(self):
         with self.assertRaisesRegex(RuntimeError, "gh did not run"):
             self.read(since=self.now - DAY, gh=os.path.join(self.tmp, "no-such-gh"))
