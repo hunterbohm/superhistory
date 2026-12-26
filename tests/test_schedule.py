@@ -328,6 +328,30 @@ class LinuxTest(ScheduleCase):
             self.on(minutes=120)
         self.assertIn("0 */2 * * * ", str(caught.exception))
 
+    def test_the_crontab_line_runs_evenly_and_says_so_when_that_is_not_the_interval_asked_for(self):
+        self.fail_on("show-environment")
+        for asked, when, every in ((1, "*/1 * * * *", 1), (15, "*/15 * * * *", 15), (45, "*/30 * * * *", 30),
+                                   (59, "*/30 * * * *", 30), (60, "0 */1 * * *", 60), (90, "0 */1 * * *", 60),
+                                   (150, "0 */2 * * *", 120), (1000, "0 */12 * * *", 720), (1440, "0 0 * * *", 1440),
+                                   (2880, "0 0 * * *", 1440)):
+            with self.subTest(asked):
+                with self.assertRaises(schedule.ScheduleError) as caught:
+                    self.on(minutes=asked)
+                told, line = str(caught.exception).split("\n")
+                self.assertTrue(line.startswith(when + " PATH="), line)
+                self.assertEqual(f"cron cannot run evenly every {asked} minutes" in told, asked != every, told)
+                self.assertEqual(f"It runs every {every} minutes" in told, asked != every, told)
+
+    def test_a_percent_sign_in_the_crontab_line_is_escaped(self):
+        self.fail_on("show-environment")
+        with mock.patch.dict(os.environ, {"PATH": self.path_with("/opt/a%b")}):
+            with self.assertRaises(schedule.ScheduleError) as caught:
+                self.on(kb_path="/opt/50% off/superhistory")
+        line = str(caught.exception).split("\n")[1]
+        self.assertIn("/opt/a\\%b", line)
+        self.assertIn("'/opt/50\\% off/superhistory' ingest", line)
+        self.assertNotRegex(line, r"(?<!\\)%", "cron reads a bare one as a new line")
+
     def test_a_failing_systemctl_step_is_an_error(self):
         self.fail_on("enable")
         with self.assertRaises(schedule.ScheduleError):
