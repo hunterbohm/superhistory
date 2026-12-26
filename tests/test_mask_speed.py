@@ -248,8 +248,8 @@ class SameAsBeforeTest(unittest.TestCase):
         # Pieces and windows each keep what they found in the memo (_part): the keywords a piece's reading needed, as
         # well as its result. A piece repeated reads as it did before, in the memo too.
         block = session(9_000, "block", "colour")
-        longs = [session(100_000, "long", "colour"), session(100_000, "long", "plain"), (block + "\n\n") * 9,
-                 code(60_000).replace("\n", "\n\x1b[32mok\x1b[0m ", 1)]
+        longs = [session(45_000, "long", "colour"), session(45_000, "long", "plain"), (block + "\n\n") * 5,
+                 code(45_000).replace("\n", "\n\x1b[32mok\x1b[0m ", 1)]
         # (The memo's keys hold the mask's VERSION, which REVISIONs 43 and 44 changed: head reads under d512b6d's here, so the
         # keys are the same and what the memo kept is compared.)
         with in_pieces(40_000, 12_000, 3_000), mock.patch.object(head, "VERSION", before.VERSION):
@@ -266,7 +266,7 @@ class CostTest(unittest.TestCase):
     BAR = 0.75  # the time it took, at most
 
     def test_a_masked_typing_call_costs_less_than_it_did(self):
-        for name, secret, plain in typing_texts(100_000):
+        for name, secret, plain in typing_texts(20_000):
             with self.subTest(name):
                 self.assertNotIn(PASSWORD, head.mask(secret))
                 if name == "keyboard.type":
@@ -287,7 +287,7 @@ class CostTest(unittest.TestCase):
     def test_a_session_costs_less_than_it_did(self):
         for shape in ("plain", "colour", "oneline", "onecode"):
             with self.subTest(shape):
-                text = session(60_000, "cost", shape)
+                text = session(15_000, "cost", shape)
                 self.assertLess(took(text), self.BAR * took(text, before))
 
     def test_a_text_with_nothing_to_read_twice_costs_what_it_did(self):

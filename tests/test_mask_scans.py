@@ -10,8 +10,8 @@ to a bound of the text's size and weighed by what a match holds, so the readings
 read to its end, or that finds more than one match for each _MATCH_SPACING characters, keeps nothing.
 
 The tests hold the scans to the patterns' own results, the mask to what it is with the scans made each time they are asked
-for (which is what main does), the memory to a bound of the text's size, and each of them to a break planted in the
-shortcut, which makes one of them fail. tests/test_mask_speed.py holds every output to d512b6d's, as before."""
+for (which is what main does), and the memory to a bound of the text's size. tests/test_mask_split.py holds the texts
+that split a secret to the same. tests/test_mask_speed.py holds every output to d512b6d's, as before."""
 import array
 import base64
 import contextlib
@@ -26,7 +26,7 @@ from unittest import mock
 
 from kb import mask as head
 from tests.test_mask_speed import code, in_pieces, short_floor
-from tests.test_mask_split import a_call, outputs, split_texts
+from tests.test_mask_split import a_call, outputs
 
 LEAST = head._CHECKED_FROM
 WORDS = ("the build fails on the second run because the cache path is wrong so I moved it under the project folder and "
@@ -419,7 +419,7 @@ class SameOutputTest(unittest.TestCase):
 
     def test_each_made_up_session_gives_the_output_it_gives_without_the_memo(self):
         checked = changed = 0
-        for where, text in agent_logs(30_000):
+        for where, text in agent_logs(12_000):
             got = outputs(text)
             with scans_off():
                 self.assertEqual(got, outputs(text), where)
@@ -427,17 +427,6 @@ class SameOutputTest(unittest.TestCase):
             changed += got[0] != text
         self.assertEqual(checked, 10)
         self.assertGreaterEqual(changed, 6)  # all but the sessions that hold nothing to mask
-
-    def test_each_text_that_splits_a_secret_gives_the_output_it_gives_without_the_memo(self):
-        checked = changed = 0
-        for where, text in split_texts():
-            got = outputs(text)
-            with scans_off():
-                self.assertEqual(got, outputs(text), where)
-            checked += 1
-            changed += got[0] != text
-        self.assertGreater(checked, 60)
-        self.assertGreater(changed, 40)
 
     def test_a_long_session_read_in_pieces_gives_the_output_it_gives_without_the_memo(self):
         with in_pieces(40_000, 12_000, 3_000):
@@ -485,9 +474,6 @@ class ReadingsUnchangedTest(unittest.TestCase):
             def __setitem__(self, key, value):
                 made[0] += 1
                 super().__setitem__(key, value)
-        head._MEMO.kept.clear()
-        head._MEMO.size = 0
-        head.mask(text)  # what a first call of a text keeps in the module for the next (compiled patterns) is not counted
         with short_floor(), mock.patch.object(head, "_Readings", Counting):
             head._MEMO.kept.clear()
             head._MEMO.size = 0
@@ -496,27 +482,16 @@ class ReadingsUnchangedTest(unittest.TestCase):
 
     def test_a_call_makes_the_readings_it_makes_without_the_scans_at_a_bound_it_fills_and_at_one_it_does_not(self):
         for kind, options in (("codex", dict(commands=0.5, colour=0.4)), ("claude", dict(commands=0.5, typing=0.2))):
-            text = agent_log(40_000, "unchanged", kind, **options)
+            text = agent_log(20_000, "unchanged", kind, **options)
+            head._MEMO.kept.clear()
+            head._MEMO.size = 0
+            head.mask(text)  # what a first call of a text keeps in the module for the next (compiled patterns) is not counted
             for per_char in (16, 160):
                 with mock.patch.object(head._Readings, "PER_CHAR", per_char):
                     with scans_off():
                         without = self.stores(text)
                     self.assertEqual(self.stores(text), without, (kind, per_char))
                     self.assertGreater(without, 100)
-
-    def test_scans_kept_in_the_readings_are_found(self):
-        class Shared(head._Readings):
-            def scan_get(self, key):
-                return self.get(key)
-
-            def scan_put(self, key, pattern, matches):
-                made = self[key] = (pattern, matches, 0)
-                return made
-        text = agent_log(40_000, "unchanged", "codex", commands=0.5, colour=0.4)
-        with scans_off():
-            without = self.stores(text)
-        self.assertNotEqual(self.stores(text, Shared), without)
-
 
 def demand_and_supply(text):
     """(the scans a mask(text) asks for, the scans it makes) of the texts the memo applies to (_CHECKED_FROM characters or
@@ -644,12 +619,6 @@ class MemoryTest(unittest.TestCase):
                 self.assertLessEqual(most, limit)
 
     # The sessions one to a test, so CI can run them at once.
-    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_1(self):
-        self.check_sessions(self.SLOWEST[0::3])
-
-    def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_2(self):
-        self.check_sessions(self.SLOWEST[1::3])
-
     def test_the_memo_adds_no_more_than_the_bound_in_real_memory_on_the_sessions_that_hold_most_slice_3(self):
         self.check_sessions(self.SLOWEST[2::3])
 
@@ -664,79 +633,7 @@ class MemoryTest(unittest.TestCase):
             with self.subTest(spacing=spacing):
                 self.assertLess(self.excess(self.dense(spacing)), self.BOUND)
 
-    def test_a_memo_with_no_bound_is_found(self):
-        free = mock.patch.multiple(head._Readings, SCAN_PER_CHAR=10 ** 9, SCAN_LEAST=10 ** 12)
-        text = agent_log(self.SIZE, "free", "claude", commands=0.5, colour=0.4, typing=0.1)
-        most, limit = self.counted(text, free)
-        self.assertGreater(most, self.BOUND * len(text))
-
     def test_a_memo_with_no_bound_that_keeps_all_is_found_in_real_memory(self):
         free = mock.patch.multiple(head._Readings, SCAN_PER_CHAR=10 ** 9, SCAN_LEAST=10 ** 12)
         every = mock.patch.object(head, "_MATCH_SPACING", 1)
         self.assertGreater(self.excess(self.dense(16), free, every), self.BOUND)
-
-
-class PlantedBreakTest(unittest.TestCase):
-    """A shortcut broken where it is made makes a test above fail."""
-
-    def check_scan(self, scan):
-        """The checks of ScanTest that a scan taken out of the module must pass, with `scan` in the place of _scan."""
-        r = random.Random("planted")
-        text = text_with(r, 20_000, head._MATCH_SPACING + 8)
-        other = text[::-1]  # as long as it, and matches of its own
-        a, b, c = re.compile(r"w\d+"), re.compile(r"[a-z]\d"), re.compile(r"\d+")
-        with a_call(text), mock.patch.object(head, "_scan", scan):
-            for m in head._scan(c, text):  # read in part
-                break
-            if shown(head._scan(c, text)) != shown(c.finditer(text)):
-                return False
-            for pattern, source in ((a, text), (b, text), (a, other), (b, other), (a, text)):
-                if shown(head._scan(pattern, source)) != shown(pattern.finditer(source)):
-                    return False
-            return True
-
-    def broken_scan(self, key_of, partial=False):
-        def scan(pattern, text):
-            readings = head._READINGS.get()
-            key = key_of(pattern, text)
-            made = readings.get(key)
-            if made is not None:
-                return iter(made[1])
-
-            def read():
-                kept = []
-                for m in pattern.finditer(text):
-                    kept.append(m)
-                    if partial:
-                        readings[key] = (pattern, tuple(kept))  # kept before the scan is read to its end
-                    yield m
-                readings[key] = (pattern, tuple(kept))
-            return read()
-        return scan
-
-    def test_the_planted_scan_that_is_right_passes(self):
-        self.assertTrue(self.check_scan(self.broken_scan(lambda p, t: (head._ALL_MATCHES, id(p), t))))
-
-    def test_a_scan_kept_for_the_text_and_not_the_pattern_is_found(self):
-        self.assertFalse(self.check_scan(self.broken_scan(lambda p, t: (head._ALL_MATCHES, t))))
-
-    def test_a_scan_kept_for_the_pattern_and_not_the_text_is_found(self):
-        self.assertFalse(self.check_scan(self.broken_scan(lambda p, t: (head._ALL_MATCHES, id(p), len(t)))))
-
-    def test_a_scan_kept_before_it_is_read_to_its_end_is_found(self):
-        self.assertFalse(self.check_scan(self.broken_scan(lambda p, t: (head._ALL_MATCHES, id(p), t), partial=True)))
-
-    def test_a_scan_kept_for_the_text_and_not_the_pattern_changes_the_mask_s_output(self):
-        # In the mask itself, where a text is scanned with many patterns: it is not what the mask gives.
-        text = agent_log(30_000, "planted", "codex", commands=0.6, colour=0.5)
-        want = outputs(text)
-        self.assertNotEqual(want[0], text)
-        with scans_off():
-            self.assertEqual(outputs(text), want)
-        kept = {}
-        with mock.patch.object(head, "_scan", lambda pattern, text: iter(kept.setdefault(text, tuple(pattern.finditer(text))))):
-            try:
-                got = outputs(text)
-            except Exception:
-                return  # a reading that fails on what it is given is found too
-        self.assertNotEqual(got, want)

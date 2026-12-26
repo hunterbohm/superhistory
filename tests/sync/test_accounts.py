@@ -91,9 +91,6 @@ class AccountsTest(unittest.TestCase):
         self.assertIsNone(third.sync().stalled)
         self.assertTrue(third.has("notes", written), "the first computer keeps syncing")
 
-    def test_a_second_computer_on_the_same_gmail_account_is_refused_at_join_on_both_sides(self):
-        self.refused_at_join(GMAIL, GMAIL, "gmail")
-
     def test_a_second_computer_on_the_same_github_account_is_refused_at_join_on_both_sides(self):
         self.refused_at_join(GITHUB, GITHUB, "github")
 

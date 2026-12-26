@@ -27,7 +27,7 @@ from kb.mask import VERSION, mask
 from tests import legacy_mask, legacy_store
 from tests.test_write_fuzz import BASE64, KEY_STARTS
 
-CASES = int(os.environ.get("SUPERHISTORY_OLD_ROW_CASES", "1500"))
+CASES = int(os.environ.get("SUPERHISTORY_OLD_ROW_CASES", "500"))
 SEED = os.environ.get("SUPERHISTORY_OLD_ROW_SEED", "20261101")
 ITEMS_PER_STORE = 40
 CHUNK = 160

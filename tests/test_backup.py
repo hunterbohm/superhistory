@@ -21,19 +21,19 @@ _month = {}
 
 
 def month_store():
-    """The made-up month in a store, loaded once: masking its items takes longer than anything a test checks."""
+    """The sample items in a store, loaded once: masking them takes longer than anything a test checks."""
     if not _month:
         tmp = tempfile.TemporaryDirectory()
         unittest.addModuleCleanup(tmp.cleanup)
         db = store.connect(Path(tmp.name) / "superhistory.sqlite")
-        _month["items"] = trial.load(db, trial.month_dir())
+        _month["items"] = trial.load(db, Path(trial.__file__).parent / "sample_month")
         db.close()
         _month["path"] = Path(tmp.name) / "superhistory.sqlite"
     return _month["path"], _month["items"]
 
 
 class BackupCase(unittest.TestCase):
-    """A made-up month in a store under a temp folder, with a config and an install id beside it."""
+    """The sample items in a store under a temp folder, with a config and an install id beside it."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -41,6 +41,9 @@ class BackupCase(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.paths = Paths.under(self.tmp / "home")
         patch = mock.patch.object(backup, "ITERATIONS", 1000)  # the real count is checked once, below
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.object(backup, "CHUNK", 1000)  # so the small store takes many blocks, as a real one does
         patch.start()
         self.addCleanup(patch.stop)
         template, self.items = month_store()

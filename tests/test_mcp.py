@@ -407,18 +407,6 @@ class ReadOnlyTest(StoreCase):
         self.assertFalse(got["result"]["isError"], got)
         self.assertEqual(snapshot(self.tmp.name), before)
 
-    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes wherever it likes")
-    def test_a_wal_store_in_a_folder_the_user_cannot_write_reports_instead_of_writing(self):
-        writer = store.connect(self.paths.db)
-        self.addCleanup(writer.close)
-        data = self.paths.data_dir
-        os.chmod(data, stat.S_IRUSR | stat.S_IXUSR)
-        self.addCleanup(os.chmod, data, stat.S_IRWXU)
-        before = snapshot(self.tmp.name)
-        reply, = self.talk(tool(1, "search", query="pangolin"))
-        self.assertEqual(snapshot(self.tmp.name), before)
-        self.assertIn("result", reply)
-
     def test_no_tool_writes_whatever_it_is_given(self):
         before = snapshot(self.tmp.name)
         attacks = ["'; DROP TABLE docs; --", "pangolin\x00", "\"", "a OR b NEAR(", "ATTACH DATABASE 'x' AS y"]

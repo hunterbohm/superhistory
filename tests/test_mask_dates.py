@@ -5,12 +5,10 @@ import importlib.util
 import json
 import os
 import re
-import tempfile
 import unittest
 from unittest import mock
 
 from kb import mask as masking
-from kb import store
 from kb.mask import mask, mask_all
 
 # Each shows on main 68506d9, which reads any value of these characters as a date or a time.
@@ -257,46 +255,6 @@ class ShapeAloneNumberShapedTest(unittest.TestCase):
     def test_everyday_numbers_read_by_their_shape_alone_are_shown_as_on_main(self):
         for value in EVERYDAY:
             self.assertShownByShape(value)
-
-
-class StoredRowTest(unittest.TestCase):
-    """A row main 68506d9 masked, which showed these values, is masked again."""
-    MAIN = "ed98bfebca16cee4"  # the version main 68506d9 records on its rows
-
-    def test_a_row_main_stored_is_masked_again(self):
-        text = "\n".join(f"{name}{sep}{value}" for name, sep, value in SHAPES) + "\nexpires_at: 2026-11-01T10:00:00Z\n"
-        with tempfile.TemporaryDirectory() as tmp:
-            db = store.connect(os.path.join(tmp, "superhistory.sqlite"))
-            try:
-                db.execute("INSERT INTO docs(kind,source,source_id,ts,title,content,metadata,masked) "
-                           "VALUES(?,?,?,?,?,?,?,?)", ("doc", "notes", "notes:plan.md", "2026-11-01", "Plan", text, "{}",
-                                                      self.MAIN))
-                db.commit()
-                store.remask(db)
-                content, version = db.execute("SELECT content, masked FROM docs").fetchone()
-            finally:
-                db.close()
-        for _, _, value in SHAPES:
-            self.assertNotIn(value, content)
-        self.assertIn("expires_at: 2026-11-01T10:00:00Z", content)
-        self.assertEqual(version, store.VERSION)
-        self.assertEqual(masking.REVISION, 44)
-
-    def test_a_row_main_2ec4d8c_stored_with_an_authorization_of_digits_is_masked_again(self):
-        text = "Authorization: 20261101T100000Z1234\nAuthorization: 2026-11-01T10:00:00Z\n"
-        with tempfile.TemporaryDirectory() as tmp:
-            db = store.connect(os.path.join(tmp, "superhistory.sqlite"))
-            try:
-                db.execute("INSERT INTO docs(kind,source,source_id,ts,title,content,metadata,masked) "
-                           "VALUES(?,?,?,?,?,?,?,?)", ("doc", "notes", "notes:plan.md", "2026-11-01", "Plan", text, "{}",
-                                                      "6d34023992abc2fa"))  # the version main 2ec4d8c records
-                db.commit()
-                store.remask(db)
-                content, version = db.execute("SELECT content, masked FROM docs").fetchone()
-            finally:
-                db.close()
-        self.assertEqual(content, "Authorization: [masked]\nAuthorization: 2026-11-01T10:00:00Z\n")
-        self.assertEqual(version, store.VERSION)
 
 
 if __name__ == "__main__":

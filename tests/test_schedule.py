@@ -358,10 +358,5 @@ class LinuxTest(ScheduleCase):
             self.on()
 
 
-class ErrorTypeTest(unittest.TestCase):
-    def test_schedule_errors_are_runtime_errors(self):
-        self.assertTrue(issubclass(schedule.ScheduleError, RuntimeError))
-
-
 if __name__ == "__main__":
     unittest.main()

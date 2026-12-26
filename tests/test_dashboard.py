@@ -45,7 +45,7 @@ class Served(unittest.TestCase):
         self.db.commit()
         self.db.close()
         srv = server.make_server(self.paths, config or config_mod.Config())
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(srv.server_close)

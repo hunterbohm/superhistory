@@ -23,15 +23,10 @@ class CommandTest(unittest.TestCase):
     def test_sync_is_one_subcommand_with_the_documented_actions(self):
         choices = subcommands()
         self.assertIn("sync", choices)
+        self.assertFalse({"push", "cloud"} & set(choices), "the cloud's own commands did not come along")
         actions = next(a for a in choices["sync"]._actions if a.dest == "action").choices
         self.assertEqual(sorted(actions), ["add-device", "compact", "doctor", "init", "join", "login", "recover",
                                            "recovery-code", "remove", "status"])
-
-    def test_cloud_commands_did_not_come_along(self):
-        for name in ("push", "cloud"):
-            self.assertNotIn(name, subcommands())
-        actions = next(a for a in subcommands()["sync"]._actions if a.dest == "action").choices
-        self.assertFalse({"push", "cloud", "context"} & set(actions))
 
     def test_default_addresses(self):
         args = cli.parser().parse_args(["sync", "login"])
