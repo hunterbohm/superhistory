@@ -1,11 +1,15 @@
 import contextlib
+import functools
 import io
 import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -1088,6 +1092,24 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(fh.read(), "token-456\n")
         self.assertEqual(os.stat(key).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+
+    def test_a_sign_in_that_is_refused_or_times_out_says_so_in_one_line(self):
+        from kb.sources import gmail
+        self.write_config('auth = "oauth"\nclient_id = "id-1.apps.example.com"\nclient_secret = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')
+        sign_in = gmail.oauth_login
+
+        def refuse(url):
+            asked = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()}
+            answer = urllib.parse.urlencode({"error": "access_denied", "state": asked["state"]})
+            threading.Thread(target=lambda: urllib.request.urlopen(f"{asked['redirect_uri']}/?{answer}").read(),
+                             daemon=True).start()
+
+        for browser, seconds, why in ((refuse, 10, "Google sign-in failed: access_denied"),
+                                      (lambda url: None, 0.05, "the browser sign-in did not finish in time")):
+            with self.subTest(why), mock.patch.object(
+                    gmail, "oauth_login", functools.partial(sign_in, open_browser=browser, timeout=seconds)):
+                self.assertEqual(self.run_cli("login", "mail"), (1, "", f"superhistory: {why}\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "keys")))
 
     def test_login_refuses_a_source_that_does_not_use_oauth(self):
         self.write_config('password = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')

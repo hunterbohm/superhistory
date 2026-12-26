@@ -311,10 +311,13 @@ def cmd_login(paths, config, args):
     from kb.sources import gmail
     source = config.source(args.source)
     client_id, secret, scope = _google_client(paths, source, args.source)
-    if scope == gmail.SCOPE:
-        token = gmail.oauth_login(client_id, secret.reveal())
-    else:
-        token = gmail.oauth_login(client_id, secret.reveal(), scope=scope)
+    try:
+        if scope == gmail.SCOPE:
+            token = gmail.oauth_login(client_id, secret.reveal())
+        else:
+            token = gmail.oauth_login(client_id, secret.reveal(), scope=scope)
+    except RuntimeError as exc:  # refused, timed out, no token or no client secret: each says why
+        raise Fail(str(exc)) from None
     key_file = paths.save_key(f"{args.source}.refresh-token", token)
     print(f"Signed in. Saved the refresh token to {key_file}, readable only by you.")
     if source.type_name == "plugin":
