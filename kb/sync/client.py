@@ -1,12 +1,10 @@
 """SyncClient: one computer's side of Superhistory Sync. docs/design.md, "Sync protocol", is the specification."""
 import contextlib
 import dataclasses
-import datetime
 import fcntl
 import functools
 import hashlib
 import logging
-import math
 import os
 import shutil
 import struct
@@ -898,7 +896,7 @@ class SyncClient:
                     # arrives and the cleared mark stops any later delete. The author's own records also wait on the
                     # app's choice for it.
                     drop = self._cleared_here() | ({entry["prefix"]} if frozen and frozen.clear else frozenset())
-                    skipped += records.apply(self.db, pk.records, self.prefix, drop, adopting and self._read_at())
+                    skipped += records.apply(self.db, pk.records, self.prefix, drop, adopting)
                     state.set_head(self.db, entry["device_id"], pk.header["dseq"], pk.hash)
                     state.put(self.db, "cursor", p["seq"])
                 cursor = p["seq"]
@@ -1071,8 +1069,7 @@ class SyncClient:
         with state.tx(self.db):
             skipped = 0
             if behind:
-                skipped = records.apply(self.db, recs, self.prefix, removed.cleared | self._cleared_here(),
-                                        adopting and self._read_at())
+                skipped = records.apply(self.db, recs, self.prefix, removed.cleared | self._cleared_here(), adopting)
                 records.drop_lacking(self.db, self.prefix,
                                      {(r.source, r.source_id) for r in recs if r.kind in ("item", "gone")},
                                      {e["prefix"] for e in self.roster.active()}, keep)
@@ -1225,12 +1222,6 @@ class SyncClient:
         """Whether the app lists a pack of this computer's that this store does not know it sent."""
         me = listed.get(self.device_id)
         return bool(me) and not me["revoked_on"] and me["chain"]["dseq"] > self._signing_head()[0]
-
-    def _read_at(self):
-        """When this store last read its sources, in ms. What it holds unsent from before then may be older than a
-        record it lacks: a backup put back can hold an edit that had not gone out."""
-        last = store.last_ingest(self.db)
-        return math.inf if last is None else datetime.datetime.fromisoformat(last.replace("Z", "+00:00")).timestamp() * 1000
 
     def _sign(self, dseq, prev, lines, snapshot=None):
         lines = [line for line in (records.outgoing(line, self.db) for line in lines) if line is not None]

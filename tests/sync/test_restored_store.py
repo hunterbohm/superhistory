@@ -1,5 +1,4 @@
 """A store put back from a backup, or built again from its sources, keeps what it holds and loses nothing it had sent."""
-import math
 import os
 import shutil
 import unittest
@@ -37,10 +36,11 @@ class RestoredStoreTest(unittest.TestCase):
         os.remove(computer.store)
         computer.open()
 
-    def ingested(self, computer):
-        """As an ingest leaves the store: with the time it read every source."""
-        store.set_watermark(computer.db, store.STATE, "last_ingest",
-                            datetime.fromtimestamp(self.world.now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    def ingested(self, computer, source):
+        """As an ingest of one source leaves the store: with the time of the run, and of this source's read."""
+        for key in ("last_ingest", f"ok:{source}@desk"):
+            store.set_watermark(computer.db, store.STATE, key,
+                                datetime.fromtimestamp(self.world.now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         computer.db.commit()
 
     def text(self, computer, key):
@@ -97,21 +97,22 @@ class RestoredStoreTest(unittest.TestCase):
 
     def test_an_edit_the_backup_held_unsent_gives_way_to_what_was_sent_after_it(self):
         a, b = self.a, self.b
-        key = a.item("notes", "plan", "first text")
+        key = a.item("notes", "plan", "first text", meta={"host": "desk"})
         self.all_sync(a, b)
-        a.item("notes", "plan", "second text")
-        self.ingested(a)
+        a.item("notes", "plan", "second text", meta={"host": "desk"})
+        self.ingested(a, "notes")
         self.back_up(a)
         self.world.tick(60)
-        a.item("notes", "plan", "third text")
+        a.item("notes", "plan", "third text", meta={"host": "desk"})
         self.all_sync(a, b)
-        self.restore(a)
-        self.all_sync(a, b)
-        self.assertEqual([self.text(c, key) for c in (a, b)], ["third text"] * 2, "nothing was read since the backup")
         self.restore(a)
         self.world.tick(60)
-        a.item("notes", "plan", "fourth text")
-        self.ingested(a)
+        self.ingested(a, "mail")
+        self.all_sync(a, b)
+        self.assertEqual([self.text(c, key) for c in (a, b)], ["third text"] * 2, "no note was read since the backup")
+        self.restore(a)
+        a.item("notes", "plan", "fourth text", meta={"host": "desk"})
+        self.ingested(a, "notes")
         self.all_sync(a, b)
         self.assertEqual([self.text(c, key) for c in (a, b)], ["fourth text"] * 2)
 
@@ -202,7 +203,7 @@ class RestoredStoreTest(unittest.TestCase):
                 "ts": "2026-10-01", "title": "Plan", "meta": {"hash": f"hash {v}"}, "rows": [text]})
         with state.tx(b.db):
             for rec in (record(1, "password: " + "hunter2-made-up-Zq81"), record(2, "the second text")):
-                records.apply(b.db, [rec], b.prefix, adopting=math.inf)
+                records.apply(b.db, [rec], b.prefix, adopting=True)
                 self.assertNotIn("made-up", self.text(b, key))
         self.assertEqual(self.text(b, key), "the second text")
 

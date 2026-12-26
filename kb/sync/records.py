@@ -6,6 +6,7 @@ and item. `Snapshot` announces a compaction inside its author's chain and change
 import dataclasses
 import hashlib
 import json
+import math
 import re
 from datetime import datetime
 
@@ -581,6 +582,15 @@ def _changed_here(db, key):
     return held != sent[-1]
 
 
+def _read_at(db, rec):
+    """When this store last read the source `rec`'s item comes from, in ms, or inf when no read of it is on record. What
+    it holds unsent from before then may be older than a record it lacks: a backup put back can hold an edit that had not
+    gone out. A read of another source, or of the same one on another computer, says nothing about it."""
+    item = read_item(db, rec.source, rec.source_id) or rec.body or {}
+    ok = store.get_watermark(db, store.STATE, f"ok:{rec.source}@{item.get('meta', {}).get('host')}")
+    return datetime.fromisoformat(ok.replace("Z", "+00:00")).timestamp() * 1000 if ok else math.inf
+
+
 def _apply_one(db, rec, own, adopting, cleared, write):
     """Returns 1 when the record is skipped for an id that holds a secret, else 0."""
     if rec.kind == "snapshot" or rec.writer in cleared:
@@ -594,7 +604,7 @@ def _apply_one(db, rec, own, adopting, cleared, write):
     have = state.version(db, rec.key)
     if have and rec.v <= have[0]:
         return 0
-    if mine and rec.v < adopting and _changed_here(db, rec.key):  # read again since: it stays, and the next push sends it
+    if mine and _changed_here(db, rec.key) and rec.v < _read_at(db, rec):  # read again since: it stays, and the next push sends it
         state.set_version(db, rec.key, rec.v, gone=rec.kind == "gone")
         _note_sent(db, rec, written=False)
         return 0
@@ -620,8 +630,7 @@ def apply(db, recs, own, cleared=frozenset(), adopting=False, write=_WRITE):
     """Write records into a store: Item and Gone, then Summary, then Supersede, each only when newer.
 
     Skips `Item`, `Gone` and `Summary` under `own` and marks `own` made, unless `adopting`: a new, rebuilt or restored
-    store passes when it read its sources, in ms. It takes each of those records but one made before then, of what
-    changed here since it was sent.
+    store takes each of those records, but not one of what it read again and changed since the record was made.
     Skips every record written by an install in `cleared`. `write` maps each kind to the function that writes it into
     this kind of store. Runs inside the caller's transaction. Returns how many records were skipped because an id in
     them holds a secret; the ids themselves are never kept or shown.
