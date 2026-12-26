@@ -1,3 +1,4 @@
+import contextlib
 import getpass
 import os
 import re
@@ -16,6 +17,9 @@ QUOTA_TOTAL = (f"Your {NAME} Sync storage is full. Nothing is lost: your changes
                f"there is room. To make room, run `{COMMAND} sync compact` on another of your computers where "
                f"`{COMMAND} sync status` shows 0 records waiting: it compacts what the relay holds. If every computer "
                "has records waiting, {who}.")
+# What a command that stopped with a new recovery code on the screen says.
+KEEP_BOTH = ("Keep your old recovery code as well as this one: either may be the one in effect. Run "
+             f"`{COMMAND} sync recovery-code --new` again to get one that is.")
 CODE = re.compile(r"V(?:RC|P)1(?:-[0-9A-Z]{1,4})+")
 
 
@@ -52,20 +56,40 @@ def _show_code(uri, code):
     print(f"Open {uri} and enter {code}.", flush=True)
 
 
+@contextlib.contextmanager
+def _new_code(said, unsure):
+    """Gives a client what shows a new recovery code, under the words `said`. The client shows it right before it asks
+    the relay to take it, so a code that took effect was always seen, and it may show a second that replaces it. When the command stops after that, the code may
+    not have taken effect, and `unsure` says what to keep."""
+    shown = []
+
+    def reveal(code):
+        print("The group changed meanwhile. This code replaces the one above:" if shown else said)
+        _reveal(code)
+        shown.append(code)
+    try:
+        yield reveal
+    except BaseException:
+        if shown:
+            print(unsure, file=sys.stderr)
+        raise
+
+
 def cmd_login(paths, args):
     saved = login.login(paths, relay.HttpTransport(args.app), args.app, args.relay, label=args.label, show=_show_code)
     print(f'Signed in. This computer is "{saved["label"]}".')
 
 
 def cmd_init(client, args):
-    code, report = client.init(_show_code)
+    with _new_code("Made keys for this computer.\n\n"
+                   "Recovery code. Save it in your password manager. Without it and without\n"
+                   "your computers, nobody can get your synced data back, including us.",
+                   f"Keep this recovery code, and run `{COMMAND} sync init` again. If that shows another code, keep that "
+                   "one instead.") as reveal:
+        code, report = client.init(_show_code, reveal)
     if code is None:
         print(f"Sync is already set up here. Sent {report.sent} records.")
         return
-    print("Made keys for this computer.\n")
-    print("Recovery code. Save it in your password manager. Without it and without")
-    print("your computers, nobody can get your synced data back, including us.")
-    _reveal(code)
     print()
     print(f"Sent {report.sent} records. The relay stores them locked.")
 
@@ -163,26 +187,31 @@ def cmd_remove(client, args):
         print("Its items are deleted here, and each other computer deletes them when it next syncs.")
     if removal.recovery_code_due and _answer(
             f"{args.label} still knows your recovery code. Make a new one now? [Y/n] ") != "n":
-        code = client.new_recovery_code()
-        print("New recovery code:")
-        _reveal(code)
+        with _new_code("New recovery code:", KEEP_BOTH) as reveal:
+            client.new_recovery_code(reveal)
 
 
 def cmd_recover(client, args):
     secret = _ask_secret("Recovery code: ")
-    code = client.recover(secret, _show_code)
-    print("Recovered. This is now the only computer in the group.")
-    print("New recovery code. Save it; the old one no longer opens new data:")
-    _reveal(code)
+    with _new_code("New recovery code. Save it; the old one no longer opens new data:",
+                   f"Keep both recovery codes: either may be the one in effect. Run `{COMMAND} sync recover` again with "
+                   "the old one to finish.") as reveal:
+        code = client.recover(secret, _show_code, reveal)
+    if code is None:
+        print("This computer is already the only one in the sync group.")
+        print("That recovery code is in effect." if client.is_recovery_code(secret) else
+              "That recovery code is not the one in effect. If you kept another, run this again with it to check it, or "
+              f"run `{COMMAND} sync recovery-code --new` to get a new one.")
+    else:
+        print("Recovered. This is now the only computer in the group.")
 
 
 def cmd_recovery_code(client, args):
     if not args.new:
         print(f"Run `{COMMAND} sync recovery-code --new` to replace the recovery code.")
         return 1
-    code = client.new_recovery_code()
-    print("New recovery code. The old one opens only data synced before now:")
-    _reveal(code)
+    with _new_code("New recovery code. The old one opens only data synced before now:", KEEP_BOTH) as reveal:
+        client.new_recovery_code(reveal)
 
 
 def cmd_doctor(client, args):

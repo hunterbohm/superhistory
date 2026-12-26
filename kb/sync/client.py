@@ -285,6 +285,14 @@ class SyncClient:
     def _now_ms(self):
         return int(self.clock() * 1000)
 
+    def _version_ms(self):
+        """The time a new version starts from: this computer's clock, or the app's when that is earlier. Every computer
+        refuses a version more than a day past its own clock, and takes nothing after the pack that holds it, so a
+        clock that runs far ahead here may not reach one. The relay's clock is never asked: one that named an early
+        time could put this computer's newest mark behind another computer's older one."""
+        now, apps = self._now_ms(), self.app.now_ms()
+        return now if apps is None else min(now, apps)
+
     def _require_keys(self):
         """`superhistory sync login` makes the device keys and registers them with the app. Keys made anywhere else would match nothing
         the app holds, so every other computer would refuse this one."""
@@ -412,10 +420,11 @@ class SyncClient:
             raise SyncError("This computer was removed from the sync group.")
 
     @_locked
-    def init(self, show):
+    def init(self, show, reveal=lambda code: None):
         """Set up the group from this computer, and record it with the app as the group's first member once the person
         approves that in the browser, which `show` points them to. Returns (recovery code or None if already set up,
-        first sync report)."""
+        first sync report). `reveal` is given the recovery code right before the relay is asked to take it: whatever
+        stops after that, the person has seen the code that opens the group."""
         st = self.relay.state()
         if st["group"]:
             if st.get("member") and self.roster is None:
@@ -435,6 +444,7 @@ class SyncClient:
                             {"recipient": keys.recipient_of(rident), "tag": rtag, "since": 1})
         me = self._my_entry(1)
         ro = roster.Roster(roster.new_link(None, 1, self.device_id, [me], ring))
+        reveal(code)
         self.relay.create_group(roster.seal_link(ro.link, self.paths.device_ssh, ring.recipient(1)),
                                 roster.seal_envelope(ring, ro, me, self.device_id, self.paths.device_ssh),
                                 self._recovery_envelope(ring, ro))
@@ -454,7 +464,8 @@ class SyncClient:
             raise
 
     def _restore_from_envelope(self):
-        """A computer that set up the group but crashed before saving its keys gets them back from its own envelope."""
+        """A computer that set up or recovered the group but stopped before saving its keys gets them back from its own
+        envelope."""
         payload, body, sig = roster.open_envelope(self.relay.envelope()[1], self.paths.device_age)
         if payload.get("for") != self.device_id or payload.get("signer") != self.device_id or not keys.verify(
                 self.device_id, keys.ssh_public(self.paths.device_ssh), pack.NS_ENVELOPE, body, sig):
@@ -925,8 +936,8 @@ class SyncClient:
         self._drop_parts()
         try:
             self.relay.applied(cursor)
-        except relay.RelayError:
-            pass  # a recovering computer is not a member yet
+        except (relay.RelayError, relay.TransportError):
+            pass  # a recovering computer is not a member yet, and the next pull says it again
         return Report(received=received, skipped=skipped, missing=missing)
 
     def _confirm_sent(self):
@@ -1166,7 +1177,7 @@ class SyncClient:
         changed = records.changes(self.db, self.prefix, checked)
         if changed or not checked:
             with state.tx(self.db):
-                records.stage(self.db, changed, self._now_ms())
+                records.stage(self.db, changed, self._version_ms())
                 if not checked:
                     state.put(self.db, "ids_checked", [*records.id_rules(self.prefix), self._now_ms()])
         while self._sign_next():
@@ -1320,18 +1331,22 @@ class SyncClient:
             out.append(e)
         return out
 
-    def _rotate(self, removed=(), new_recovery=False):
-        """A new epoch, marking `removed` with the heads of their chains. Returns the new recovery code if one was made.
+    def _rotate(self, removed=(), reveal=None):
+        """A new epoch, marking `removed` with the heads of their chains. With `reveal`, the recovery code changes too:
+        `reveal` is given the new one right before the relay is asked to take it, and it is returned. Each try makes a code of
+        its own, as the one before it was sealed for a computer that may be removed since, so `reveal` can be called again
+        with the one that replaces it.
 
         Every device the app lists as revoked is removed in the same rotation, so no envelope, and no new recovery tag,
         is sealed for one, whatever the relay says. Each removal carries the choice the app recorded when it revoked the
         device, whichever computer finishes it. One the app recorded no choice for is never written."""
+        code = None
         for _ in range(3):
             self._refresh()
             ring, ro = self.keyring, self.roster
             listed = self._listed()  # asked on every try, right before the envelopes are sealed
             targets = {e["device_id"] for e in ro.active()} & (set(removed) | (self._revoked(listed) - {self.device_id}))
-            if not targets and not new_recovery:
+            if not targets and not reveal:
                 return None
             choices = self._removals(listed)
             if any(choices[d] is None for d in targets):
@@ -1340,14 +1355,16 @@ class SyncClient:
             self._may_write_next_link()
             version, epoch = ro.version + 1, ring.newest + 1
             entries = self._removing(ro, targets, version, {d for d in targets if choices[d]}, listed)
-            new_ring, code = ring.with_epoch(epoch, keys.new_identity()), None
-            if new_recovery:
+            new_ring = ring.with_epoch(epoch, keys.new_identity())
+            if reveal:
                 code, secret = keys.new_recovery_code()
                 rident, rtag = keys.recovery_keys(secret)
                 new_ring = new_ring.with_recovery(keys.recipient_of(rident), rtag, version)
             new_ro = roster.Roster(roster.new_link(ro, epoch, self.device_id, entries, new_ring))
             envelopes = [(e["device_id"], roster.seal_envelope(new_ring, new_ro, e, self.device_id, self.paths.device_ssh))
                          for e in new_ro.active()]
+            if reveal:
+                reveal(code)
             try:
                 self.relay.rotate(ring.newest, ro.version, roster.seal_link(new_ro.link, self.paths.device_ssh,
                                                                             new_ring.recipient(epoch)),
@@ -1421,29 +1438,46 @@ class SyncClient:
         self.compact()
         return Removal(cleared=landed, recovery_code_due=self.recovery_code_due())
 
+    def is_recovery_code(self, code):
+        """Whether `code` is the recovery code in effect, by the keys this computer holds."""
+        rident, rtag = keys.recovery_keys(keys.parse_recovery_code(code))
+        held = self.keyring.recovery
+        return (held["recipient"], held["tag"]) == (keys.recipient_of(rident), rtag)
+
     def recovery_code_due(self):
         since = self.keyring.recovery["since"]
         return any(e["removed"] and e["removed"]["in_version"] > since for e in self.roster.entries)
 
     @_locked
-    def new_recovery_code(self):
-        """Replace the recovery code through a rotation. Returns the new code."""
+    def new_recovery_code(self, reveal=lambda code: None):
+        """Replace the recovery code through a rotation. Returns the new code, which `reveal` is given before it can
+        take effect."""
         self._member()
         if self.pull().stalled:
             raise SyncError(f"Sync is stalled, so the recovery code cannot change now. `{COMMAND} sync status` shows why.")
-        code = self._rotate(new_recovery=True)
+        code = self._rotate(reveal=reveal)
         self.compact()
         return code
 
     @_locked
-    def recover(self, code, show):
+    def recover(self, code, show, reveal=lambda code: None):
         """Rebuild from the recovery code on a freshly signed-in computer, then revoke every other computer, and record
         this one as the group's first member, once the person approves that in the browser, which `show` points them to.
-        Returns the new recovery code."""
+        Returns the new recovery code, which `reveal` is given before it can take effect, or None when this computer is
+        the group's only one already, as when an earlier try stopped after the relay took its change. `code` may then be
+        an old one or one that never took effect: is_recovery_code() says."""
         try:
             secret = keys.parse_recovery_code(code)
         except ValueError:
             raise SyncError("That is not a recovery code.") from None
+        if self.roster and self.relay.state().get("member"):
+            if self.roster.entry(self.device_id) is None:  # it was taken, but the answer that said so never came
+                self._restore_from_envelope()
+            if len(self.roster.active()) > 1:
+                raise SyncError("This computer is still in the sync group, so there is nothing to recover. Run "
+                                f"`{COMMAND} sync remove` for a computer that should leave it.")
+            self.run_once()
+            return None
         rident, rtag = keys.recovery_keys(secret)
         epoch, version, blob = self.relay.recovery()
         data = pack.open_tagged(rtag, blob, _recovery_aad(epoch, version), identity=rident)
@@ -1487,6 +1521,7 @@ class SyncClient:
         new_ring = ring.with_epoch(epoch, keys.new_identity()).with_recovery(keys.recipient_of(nident), ntag, version)
         new_ro = roster.Roster(roster.new_link(ro, epoch, self.device_id, entries, new_ring))
         envelope = roster.seal_envelope(new_ring, new_ro, new_ro.entry(self.device_id), self.device_id, self.paths.device_ssh)
+        reveal(new_code)
         self.relay.rotate(ring.newest, ro.version, roster.seal_link(new_ro.link, self.paths.device_ssh, new_ring.recipient(epoch)),
                           [(self.device_id, envelope)], self._recovery_envelope(new_ring, new_ro), recovery=True)
         state.put(self.db, "joined_behind", None)
@@ -1508,6 +1543,8 @@ class SyncClient:
     def _run_once(self):
         report = self.pull()
         self._assert_members()
+        if self.roster.entry(self.device_id) is None:
+            raise SyncError(f"This computer is not in the sync group yet. Run `{COMMAND} sync recover` again.")
         if self._finish_removals(report):
             report.stalled = report.stalled or "a removed computer still holds the current key, so nothing was sent"
             return report
@@ -1634,7 +1671,7 @@ class SyncClient:
             if exc.status == 409:
                 return False
             raise
-        announce = records.Record("snapshot", "", "", self._now_ms(), {"id": sid, "through": through, "parts": len(groups),
+        announce = records.Record("snapshot", "", "", self._version_ms(), {"id": sid, "through": through, "parts": len(groups),
                                                                        "manifest": pack.manifest(plains)})
         with state.tx(self.db):
             state.add_outbox(self.db, [records.to_json(announce)])

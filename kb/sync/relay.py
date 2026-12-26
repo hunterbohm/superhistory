@@ -3,6 +3,7 @@
 A transport has one method: request(method, path, body bytes or None, headers dict) -> (status, body bytes).
 """
 import base64
+import email.utils
 import http.client
 import json
 import re
@@ -348,6 +349,7 @@ class HttpTransport:
     def __init__(self, base_url, timeout=120, deadline=REQUEST_DEADLINE):
         check_address(base_url)
         self.base, self.timeout, self.deadline = base_url.rstrip("/"), timeout, deadline
+        self.date = None  # the server's own clock, in epoch seconds, as its last answer said
 
     def request(self, method, path, body=None, headers=None):
         """(status, body). A request that gets no readable answer, or not all of it by its deadline, raises
@@ -358,15 +360,24 @@ class HttpTransport:
             with _Deadline(self.deadline) as deadline:
                 try:
                     with _opener(deadline).open(req, timeout=self.timeout) as resp:
-                        answer = resp.status, _read(resp)
+                        answer, date = (resp.status, _read(resp)), resp.headers.get("Date")
                 except urllib.error.HTTPError as exc:
                     with exc:
-                        answer = exc.code, _read(exc)
+                        answer, date = (exc.code, _read(exc)), exc.headers.get("Date")
         except (http.client.HTTPException, ValueError, OSError):
             raise TransportError("The server could not be reached, or its answer could not be read.") from None
         if deadline.fired:
             raise TransportError("The server could not be reached, or its answer could not be read.")
+        self.date = _epoch(date) or self.date
         return answer
+
+
+def _epoch(date):
+    """Epoch seconds of an answer's `Date` header, or None when it has none that reads as one."""
+    try:
+        return email.utils.parsedate_to_datetime(date).timestamp()
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return None
 
 
 def b64e(data):
@@ -412,6 +423,11 @@ def _json(resp):
 class App:
     def __init__(self, transport):
         self.t = transport
+
+    def now_ms(self):
+        """The app's clock as its last answer gave it, or None when none did."""
+        date = getattr(self.t, "date", None)
+        return None if date is None else int(max(date, 0) * 1000)
 
     def _call(self, token, method, path, body=None):
         """Every body the app gets passes the chokepoint first. A device's public keys pass as they are."""
