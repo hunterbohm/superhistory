@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 import os
 import unittest
@@ -32,6 +33,7 @@ class NotionCase(PluginCase):
         self.token = os.path.join(self.root, "notion.token")
         with open(self.token, "w") as fh:
             fh.write(TOKEN + "\n")
+        self.accepted = TOKEN
         self.pages = []
         self.blocks = {}
         self.queue = []
@@ -46,7 +48,7 @@ class NotionCase(PluginCase):
             return self.queue.pop(0)
         if seen.path.startswith("/blocks") and self.block_queue:
             return self.block_queue.pop(0)
-        if seen.headers["Authorization"] != f"Bearer {TOKEN}":
+        if seen.headers["Authorization"] != f"Bearer {self.accepted}":
             return 401, {"object": "error", "code": "unauthorized"}
         if seen.path == "/search":
             ordered = sorted(self.pages, key=lambda p: p["last_edited_time"], reverse=True)
@@ -80,9 +82,11 @@ class NotionCase(PluginCase):
     def swept(self):
         return json.loads(store.get_watermark(self.db, NAME, "m1")).split("|")[1]
 
-    def last_swept_long_ago(self):
-        mark = self.watermark()
-        store.set_watermark(self.db, NAME, "m1", json.dumps(mark + "|2026-01-01T00:00:00.000Z"))
+    def last_swept_long_ago(self, older_version=False):
+        """`older_version` leaves the watermark as the versions before it held the state file's name wrote it."""
+        mark, _, *name = json.loads(store.get_watermark(self.db, NAME, "m1")).split("|")
+        store.set_watermark(self.db, NAME, "m1", json.dumps(
+            "|".join([mark, "2026-01-01T00:00:00.000Z"] + ([] if older_version else name))))
         self.db.commit()
 
     def stored(self, text):
@@ -279,6 +283,35 @@ class SweepTest(NotionCase):
         self.ingest(cfg)
         self.assertEqual([r.path for r in self.server.requests if r.path.startswith("/pages/")], ["/pages/p1"])
         self.assertEqual(self.titles("word1"), [])
+
+    def test_a_page_archived_after_the_token_was_replaced_is_removed(self):
+        self.pages = [page(f"p{i}", f"Topic number{i}", f"2026-11-0{i}T10:00:00.000Z") for i in (1, 2)]
+        self.blocks = {f"p{i}": [para(f"word{i}")] for i in (1, 2)}
+        cfg = self.cfg()
+        self.ingest(cfg)
+        self.accepted = "ntn_test_token_value_2"
+        with open(self.token, "w") as fh:
+            fh.write(self.accepted + "\n")
+        self.assertEqual(self.ingest(cfg), 0)
+        self.by_id = {"p1": page("p1", "Topic number1", "2026-11-01T10:00:00.000Z", archived=True)}
+        self.pages = self.pages[1:]
+        self.last_swept_long_ago()
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual([self.titles(f"word{i}") != [] for i in (1, 2)], [False, True])
+        self.assertEqual(len([n for n in os.listdir(self.dir) if n.startswith(".notion-state-")]), 1)
+
+    def test_the_watermark_and_kept_ids_of_an_older_version_go_on(self):
+        self.pages = [page(f"p{i}", f"Topic number{i}", f"2026-11-0{i}T10:00:00.000Z") for i in (1, 2)]
+        self.blocks = {f"p{i}": [para(f"word{i}")] for i in (1, 2)}
+        cfg = self.cfg()
+        self.ingest(cfg)
+        kept = hashlib.sha256(TOKEN.encode()).hexdigest()[:12]
+        self.assertIn(f".notion-state-{kept}.json", os.listdir(self.dir))
+        self.last_swept_long_ago(older_version=True)
+        self.pages = self.pages[1:]
+        self.assertEqual(self.ingest(cfg), 0)
+        self.assertEqual([self.titles(f"word{i}") != [] for i in (1, 2)], [False, True])
+        self.assertTrue(json.loads(store.get_watermark(self.db, NAME, "m1")).endswith("|" + kept))
 
     def test_a_rebuild_starts_over_whatever_the_kept_ids_say(self):
         self.pages = [page("p1", "Topic one", "2026-11-05T10:00:00.000Z")]
