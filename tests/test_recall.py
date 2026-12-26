@@ -117,6 +117,23 @@ class RecallTest(unittest.TestCase):
         row = json.loads(self.run_probe([q], "--json", "--skip", "commit").splitlines()[0])
         self.assertEqual((row["rank"], row["stale_rank"]), (1, None))
 
+    def test_the_ranking_is_the_one_of_the_config_it_names_and_a_missing_config_is_said(self):
+        db = store.connect(self.db_path)
+        store.store_item(db, "talk", "chat", iso(3), "zebra", "Zebra plan zebra plan zebra plan.", {})
+        store.store_item(db, "vault", "zebra.md", iso(3), "Zebra", "The zebra plan, among other words of a longer note.", {})
+        db.commit()
+        db.close()
+        config = os.path.join(self.dir, "config.toml")
+        with open(config, "w") as f:
+            f.write(f'[sources.vault]\ntype = "notes"\npath = "{self.dir}"\n')
+        q = {"q": "zebra plan", "want": [{"source": "vault"}]}
+        for home, flags, rank, said in ((self.dir, (), 1, False), (self.dir + "/none", (), 2, True),
+                                        (self.dir + "/none", ("--config", config), 1, False)):
+            with self.subTest(home=os.path.basename(home), flags=flags[:1]), mock.patch.object(recall.search, "_TYPES", None), \
+                    mock.patch.dict(os.environ, {"SUPERHISTORY_HOME": home}), contextlib.redirect_stderr(io.StringIO()) as err:
+                row = json.loads(self.run_probe([q], "--json", *flags).splitlines()[0])
+                self.assertEqual((row["rank"], "no config at" in err.getvalue()), (rank, said))
+
     def test_a_question_without_a_wanted_record_is_refused(self):
         with self.assertRaises(SystemExit):
             self.run_probe([{"q": "walrus"}])
