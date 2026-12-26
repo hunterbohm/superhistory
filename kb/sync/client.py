@@ -808,10 +808,6 @@ class SyncClient:
         except Refused as exc:
             return self._refuse("the roster", str(exc))
         self._clear_removed()
-        adopting = state.get(self.db, "adopting")
-        if adopting is None:
-            adopting = not state.has_sent(self.db)
-            state.put(self.db, "adopting", adopting)
         cursor = state.get(self.db, "cursor", 0)
         snap = st["snapshot"]
         # What each computer told the app the relay holds, asked before any pack is listed: an honest relay serves all
@@ -819,6 +815,10 @@ class SyncClient:
         listed = self._listed()
         confirmed = self._reach(listed)
         active = {d: dev["chain"]["dseq"] for d, dev in listed.items() if dev["chain"]["dseq"] and not dev["revoked_on"]}
+        adopting = state.get(self.db, "adopting")
+        if not adopting:  # a store with nothing sent is new or rebuilt, and one that lacks packs it sent is a backup put back
+            adopting = adopting is None and not state.has_sent(self.db) or self._sent_past(listed)
+            state.put(self.db, "adopting", adopting)
         skipped, taken = 0, set()  # every snapshot this pull read, so a relay cannot keep handing back old ones
         if snap and cursor < snap["through"]:
             try:
@@ -930,6 +930,8 @@ class SyncClient:
         # had records apply in it, such as a mark that waited for an item this pull brought. They go now, not a pull later.
         self._clear_removed()
         with state.tx(self.db):
+            if adopting:
+                records.adopted(self.db)
             state.put(self.db, "adopting", False)
             state.put(self.db, "problem", None)
             state.put(self.db, "missing", unserved)
@@ -1069,7 +1071,8 @@ class SyncClient:
             if behind:
                 skipped = records.apply(self.db, recs, self.prefix, removed.cleared | self._cleared_here(), adopting)
                 records.drop_lacking(self.db, self.prefix,
-                                     {(r.source, r.source_id) for r in recs if r.kind in ("item", "gone")}, keep)
+                                     {(r.source, r.source_id) for r in recs if r.kind in ("item", "gone")},
+                                     {e["prefix"] for e in self.roster.active()}, keep)
                 for a in behind:
                     state.set_head(self.db, a, *listed[a])
             if state.get(self.db, "cursor", 0) < snap["through"]:
@@ -1175,6 +1178,11 @@ class SyncClient:
         sent = self._upload_pending()
         checked = self._ids_checked()
         changed = records.changes(self.db, self.prefix, checked)
+        if (changed or state.count_outbox(self.db)) and self._sent_past(self._listed()):
+            if self.pull().stalled:  # a backup put back since the last pull: no pack is signed under a number already used
+                raise SyncError("This store is older than what this computer already sent, and the pull that would bring "
+                                "the rest stopped, so nothing is sent.")
+            changed = records.changes(self.db, self.prefix, checked)
         if changed or not checked:
             with state.tx(self.db):
                 records.stage(self.db, changed, self._version_ms())
@@ -1209,6 +1217,11 @@ class SyncClient:
             dseq, digest = 0, ""
         seen = state.head(self.db, self.device_id)
         return seen if seen[0] > dseq else (dseq, digest)
+
+    def _sent_past(self, listed):
+        """Whether the app lists a pack of this computer's that this store does not know it sent."""
+        me = listed.get(self.device_id)
+        return bool(me) and not me["revoked_on"] and me["chain"]["dseq"] > self._signing_head()[0]
 
     def _sign(self, dseq, prev, lines, snapshot=None):
         lines = [line for line in (records.outgoing(line, self.db) for line in lines) if line is not None]
