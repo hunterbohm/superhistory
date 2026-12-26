@@ -292,11 +292,12 @@ class PruneTest(IngestCase):
                 self.run_unit(script)
             self.assertEqual(len(self.ids(source)), kept + new)
             return [r.getMessage() for r in logs.records if r.levelname == "WARNING"]
-        self.assertEqual(after(kept=150), ["s150-0-200@m1: removed 50 of its 200 stored items, whose files are gone. If "
+        self.assertEqual(after(kept=150), ["s150-0-200@m1: lost 50 of its 200 stored items, whose files are gone. If "
                                            "nobody deleted them, a folder it reads is missing or was replaced"])
         self.assertEqual(after(kept=151), [], "49 items")
         self.assertEqual(after(kept=300, at_first=370), [], "19% of them")
         self.assertEqual(after(kept=20, new=180), [], "a renamed folder")
+        self.assertIn("lost 65 of its 300", after(kept=185, new=50, at_first=300)[0], "new items do not hide a loss")
 
     def test_an_empty_listing_prunes_nothing(self):
         script = Script(events=[item("a"), item("b")], live=["a", "b"])
