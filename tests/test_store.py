@@ -522,10 +522,12 @@ class RemaskTest(TempDB):
         leaked = "GITHUB_TOKEN=abcdef1234567890abcdef1234567890"
         self.db.execute("INSERT INTO docs(kind, source, source_id, ts, title, content, masked) VALUES "
                         "('doc', 's', 'a', ?, 't', ?, ?)", (iso(), f"deploy with {leaked} today", STALE))
+        self.db.execute("INSERT INTO docs(kind, source, source_id, ts, title, content, masked) VALUES "
+                        "('atom', 's', 'a', ?, 't', ?, ?)", (iso(), f"fact: {leaked}", STALE))
         self.db.commit()
-        self.assertEqual(self.fts_ids("abcdef1234567890abcdef1234567890"), [1])
-        self.assertEqual(store.remask(self.db), (1, 0))
-        self.assertNotIn("abcdef1234567890", self.rows()[0][4])
+        self.assertEqual(self.fts_ids("abcdef1234567890abcdef1234567890"), [1, 2])
+        self.assertEqual(store.remask(self.db), (2, 0))
+        self.assertEqual([r for r in self.rows() if "abcdef1234567890" in r[4]], [], "its summary's row too")
         self.assertEqual(self.fts_ids("abcdef1234567890abcdef1234567890"), [])
         self.assert_fts_consistent()
         self.assertEqual(store.remask(self.db), (0, 0))
