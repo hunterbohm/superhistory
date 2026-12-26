@@ -40,6 +40,9 @@ PROBE = 3
 TABS = ("videos", "shorts", "streams")
 FEED = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 CHANNEL_ID = re.compile(r"UC[0-9A-Za-z_-]{22}")
+# A channel's address up to its name, and the rest, such as the tab it was copied from. In "/c/videos" the name is
+# "videos".
+ADDRESS = re.compile(r"(https?://[^/]+/(?:(?:c|user|channel)/)?[^/?#]+)(.*)")
 # yt-dlp reads one video in a few seconds; a whole channel gets this long per video it lists.
 YTDLP_TIMEOUT = 300
 PER_VIDEO = 30
@@ -58,6 +61,13 @@ class Options:
     languages: Tuple[str, ...] = ("en",)
     captions: bool = True
     yt_dlp: str = "yt-dlp"
+
+    def __post_init__(self):
+        # yt-dlp takes ".../@sam/videos/shorts" for the videos tab. Cut here, not where it is used: a config this
+        # changes is then read in full (ingest.settings_digest), which finds the shorts and streams missed before.
+        found = ADDRESS.match(self.channel.strip())
+        if found and found.group(2).strip("/"):
+            object.__setattr__(self, "channel", found.group(1))
 
 
 def run_ytdlp(binary, args, timeout=YTDLP_TIMEOUT):

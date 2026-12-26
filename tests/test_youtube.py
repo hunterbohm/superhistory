@@ -181,6 +181,27 @@ class YouTubeSourceTest(YouTubeCase):
         self.assertEqual(youtube.channel_url("@sam"), "https://www.youtube.com/@sam")
         self.assertEqual(youtube.channel_url("sam"), "https://www.youtube.com/@sam")
 
+    def test_an_address_copied_from_a_tab_reads_every_tab(self):
+        self.channel.add("v1", self.now - 30 * DAY)
+        self.channel.add("s1", self.now - 20 * DAY, tab="shorts", kind="short")
+        for channel in ("https://www.youtube.com/@sam/videos", "https://www.youtube.com/@sam/shorts/?view=0#top"):
+            calls = len(self.channel.calls())
+            self.assertEqual([i.source_id for i in self.read(channel=channel)], ["v1", "s1"])
+            self.assertEqual([c[-1] for c in self.channel.calls()[calls:] if "--flat-playlist" in c],
+                             [f"https://www.youtube.com/@sam/{tab}" for tab in youtube.TABS])
+
+    def test_a_channel_address_is_cut_after_the_channels_name(self):
+        host = "https://www.youtube.com"
+        for given, kept in ((f"{host}/@sam/videos", f"{host}/@sam"), (f"{host}/@sam?si=x1", f"{host}/@sam"),
+                            (f"{host}/channel/{CID}/streams", f"{host}/channel/{CID}"),
+                            (f"{host}/user/sam/videos/", f"{host}/user/sam"), (f"{host}/sam/videos", f"{host}/sam"),
+                            (f"{host}/c/videos", f"{host}/c/videos"), (f"{host}/c/videos/videos", f"{host}/c/videos"),
+                            (f"{host}/c/c/shorts", f"{host}/c/c"), (f"{host}/@videos", f"{host}/@videos")):
+            with self.subTest(given=given):
+                self.assertEqual(youtube.Options(channel=given).channel, kept)
+        for same in ("@sam", "sam", CID, f"{host}/@sam", f"{host}/@sam/"):  # else a source would be read in full again
+            self.assertEqual(youtube.Options(channel=same).channel, same)
+
     def test_a_page_naming_its_id_another_way_still_gives_the_id(self):
         self.page = f'<meta itemprop="identifier" content="{CID}">'
         self.assertEqual(youtube.channel_id("@sam"), CID)
@@ -339,7 +360,7 @@ class TranscriptTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def test_the_account_key_is_the_channel_however_it_is_written(self):
         keys = {config.parse(f'[sources.yt]\ntype = "youtube"\nchannel = "{c}"\n').account_keys()["yt"]
-                for c in ("@Sam", "sam", "https://www.youtube.com/@sam/")}
+                for c in ("@Sam", "sam", "https://www.youtube.com/@sam/", "https://www.youtube.com/@Sam/videos")}
         self.assertEqual(keys, {"youtube:sam"})
         self.assertEqual(config.parse(f'[sources.yt]\ntype = "youtube"\nchannel = "{CID}"\n').account_keys(),
                          {"yt": f"youtube:{CID}"})
