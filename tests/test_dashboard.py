@@ -360,6 +360,27 @@ class TranscriptTest(Served):
         self.assertEqual((turns[3]["text"], turns[4]["text"]), ("for a", "for b"))
         self.assertEqual((turns[6]["output"], turns[6]["failed"]), ("for c", False), "a call alone is still paired")
 
+    def test_another_agents_message_is_a_turn_of_its_own(self):
+        text = ("Codex session in /w/x\n\nUSER: go\n\nTOOL A: one\n\nAGENT /root/a -> /root: found it\n\n"
+                "TOOL B: two\n\nRESULT: for a\n\nRESULT: for b\n\nAGENT /root/a -> /root: done\n\nTOOL C: three\n\n"
+                "RESULT: for c")
+        _, turns = views.parse_turns(text)
+        self.assertEqual([(t["role"], t.get("name")) for t in turns],
+                         [("user", None), ("tool", "A"), ("agent", "/root/a -> /root"), ("tool", "B"), ("result", None),
+                          ("result", None), ("agent", "/root/a -> /root"), ("tool", "C")])
+        self.assertEqual((turns[1]["input"], turns[2]["text"]), ("one", "found it"))
+        self.assertEqual([t.get("output") for t in turns if t["role"] == "tool"], [None, None, "for c"],
+                         "a message inside a batch does not split it")
+        starts = [text[at:].split(":", 1)[0] for at in views.turn_starts(text)]
+        self.assertEqual(starts, ["USER", "TOOL A", "AGENT /root/a -> /root", "TOOL C"], "no page opens inside the batch")
+
+    def test_a_session_whose_task_came_from_another_agent_reads_as_turns(self):
+        self.add("codex", "s", "2026-09-01T10:00:00Z", "helper",
+                 "Codex session in /w/x\n\nAGENT /root -> /root/a: look\n\nASSISTANT: I will.", {"cwd": "/w/x"})
+        self.serve()
+        page = self.api("item?id=1")
+        self.assertEqual([t["role"] for t in page["turns"]], ["agent", "assistant"])
+
     def test_a_page_that_opens_inside_a_batch_pairs_no_result_with_its_first_call(self):
         _, turns = views.parse_turns("TOOL B: two\n\nRESULT: for a\n\nASSISTANT: x", safe_start=False)
         self.assertEqual([t["role"] for t in turns], ["tool", "result", "assistant"])

@@ -408,7 +408,7 @@ function turnHTML(t, q) {
     const first = (t.input || "").split("\n", 1)[0].slice(0, 140);
     return `<details class="tool${t.failed ? " failed" : ""}" data-at="${t.at}"><summary><b>${esc(t.name)}</b> ${esc(first)}${t.failed ? " · failed" : ""}</summary><pre class="mono">${hl(t.input || "", q)}</pre>${t.output != null ? `<pre class="mono out">${hl(t.output, q)}</pre>` : ""}</details>`;
   }
-  const who = { user: "You", assistant: "Assistant", error: "Error", result: "Result" }[t.role] || t.role;
+  const who = { user: "You", assistant: "Assistant", error: "Error", result: "Result", agent: `Agent ${esc(t.name)}` }[t.role] || t.role;
   return `<div class="turn ${esc(t.role)}" data-at="${t.at}"><div class="who">${who}</div><div class="says">${hl(t.text, q)}</div></div>`;
 }
 async function itemPage(id) {
