@@ -128,6 +128,11 @@ class FakeRelay:
         self.lock = threading.RLock()
         self.log = []
 
+    @property
+    def date(self):
+        """The server's clock, as HttpTransport reads it from each answer."""
+        return self.clock()
+
     def sign_up(self, email):
         user = str(uuid.uuid4())
         self.users[user] = email
