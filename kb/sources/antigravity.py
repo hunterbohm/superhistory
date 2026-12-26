@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlparse
 
 from kb.ai.cli import WORKDIR_PREFIX
 from kb.mask import is_auth_code, mask, mask_all, typed_secrets
-from kb.sources import Gone, Item, Progress, SourceType, delegated, home_key
+from kb.sources import Gone, Item, Progress, SourceType, delegated, epoch, home_key
 from kb.sources._files import clip
 
 TOOL_CHARS = 300
@@ -106,26 +106,38 @@ def _cwd_from_uris(raw):
     return None
 
 
+def _changed(text):
+    """Epoch seconds of a summary row's own time, or 0 when it has none that can be read. It is written with up to nine
+    digits of a second, which Python before 3.11 does not read, so the fraction is dropped."""
+    try:
+        return epoch(re.sub(r"\.\d+", "", str(text)))
+    except (ValueError, OverflowError):
+        return 0
+
+
 def _load_summaries(app_dir):
-    """{conversation_id: {title, cwd, subagent}} from conversation_summaries.db when present and readable."""
+    """{conversation_id: {title, cwd, subagent, changed}} from conversation_summaries.db when present and readable."""
     db_path = os.path.join(app_dir, "conversation_summaries.db")
     if not os.path.isfile(db_path):
         return {}
     found = {}
     try:
         with contextlib.closing(sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as db:
+            known = {column[1] for column in db.execute("PRAGMA table_info(conversation_summaries)")}
+            changed = "last_modified_time" if "last_modified_time" in known else "NULL"
             rows = db.execute(
-                "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth "
+                f"SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, {changed} "
                 "FROM conversation_summaries"
             ).fetchall()
     except (sqlite3.Error, OSError):
         return {}
-    for cid, title, uris, parent, depth in rows:
+    for cid, title, uris, parent, depth, changed in rows:
         if cid:
             found[cid] = {
                 "title": (title or "").strip() or None,
                 "cwd": _cwd_from_uris(uris),
                 "subagent": bool(parent) or bool(depth),
+                "changed": _changed(changed),
             }
     return found
 
@@ -213,8 +225,9 @@ def _expand_roots(roots):
     return out
 
 
-def _session_files(app_dir, since):
-    """Yield (conv_id, transcript_path) for sessions in `app_dir` changed after `since`."""
+def _session_files(app_dir, since, summaries):
+    """Yield (conv_id, transcript_path) for sessions in `app_dir` whose transcript or summary row changed after `since`:
+    a session's title and folder can come after its last step."""
     brain = app_dir if os.path.basename(app_dir.rstrip("/")) == "brain" else os.path.join(app_dir, "brain")
     try:
         convs = [e for e in os.scandir(brain) if e.is_dir() and not e.name.startswith(".")]
@@ -234,7 +247,8 @@ def _session_files(app_dir, since):
         if not chosen:
             continue
         try:
-            if since is not None and os.stat(chosen).st_mtime <= since:
+            changed = max(os.stat(chosen).st_mtime, summaries.get(conv.name, {}).get("changed", 0))
+            if since is not None and changed <= since:
                 continue
         except OSError:
             continue
@@ -246,7 +260,7 @@ def extract(run):
     for root in _expand_roots(run.options.roots):
         app_dir = os.path.dirname(root.rstrip("/")) if os.path.basename(root.rstrip("/")) == "brain" else root
         summaries = _load_summaries(app_dir)
-        for conv_id, path in _session_files(root, run.since):
+        for conv_id, path in _session_files(root, run.since, summaries):
             try:
                 item = render(path, started, conv_id=conv_id, summary=summaries.get(conv_id))
             except OSError:
