@@ -327,7 +327,7 @@ async function overviewPage() {
     $("#range").onclick = e => { const b = e.target.closest("button"); if (!b) return; range = +b.dataset.d; try { localStorage.setItem("range", range); } catch (x) { /* private mode */ } draw(); };
     $("#tabletoggle").onclick = e => { const t = $("#acttable"); t.hidden = !t.hidden; e.target.setAttribute("aria-expanded", !t.hidden); e.target.textContent = t.hidden ? "Show as table" : "Hide table"; };
     draw();
-    addEventListener("resize", () => { if ($("#chart")) draw(); }, { once: true });
+    window.onresize = () => { if ($("#chart")) draw(); };  // set, not added: each visit to this page takes the last one's place
     wireStrip(D);
     if (location.hash === "#health") $("#health").scrollIntoView();
   };
@@ -408,7 +408,7 @@ function turnHTML(t, q) {
     const first = (t.input || "").split("\n", 1)[0].slice(0, 140);
     return `<details class="tool${t.failed ? " failed" : ""}" data-at="${t.at}"><summary><b>${esc(t.name)}</b> ${esc(first)}${t.failed ? " · failed" : ""}</summary><pre class="mono">${hl(t.input || "", q)}</pre>${t.output != null ? `<pre class="mono out">${hl(t.output, q)}</pre>` : ""}</details>`;
   }
-  const who = { user: "You", assistant: "Assistant", error: "Error", result: "Result" }[t.role] || t.role;
+  const who = { user: "You", assistant: "Assistant", error: "Error", result: "Result", agent: `Agent ${esc(t.name)}` }[t.role] || t.role;
   return `<div class="turn ${esc(t.role)}" data-at="${t.at}"><div class="who">${who}</div><div class="says">${hl(t.text, q)}</div></div>`;
 }
 async function itemPage(id) {

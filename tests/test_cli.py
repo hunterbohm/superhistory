@@ -1,11 +1,15 @@
 import contextlib
+import functools
 import io
 import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -139,6 +143,28 @@ class CliTest(TempHome):
             code, _, _ = self.run_kb("decisions", "run")
         self.assertEqual(code, 1)
         self.assertIn("model down", store.get_watermark(self.db, store.STATE, "fail:decisions"))
+
+    def test_a_decisions_run_whose_model_cannot_be_loaded_records_it_and_reports_as_before(self):
+        from kb.paths import Paths
+        owner = 'machine = "studio"\n[decisions]\nowner = ["Sam"]\n'
+        self.write_config(owner)
+        code, _, err = self.run_kb("decisions", "run")
+        self.assertEqual((code, err), (1, "superhistory: no AI plug-in is set up; run `superhistory setup`\n"))
+        self.assertIsNone(store.get_watermark(self.db, store.STATE, "fail:decisions"), "the pass is not in use")
+        self.write_config(owner + '[ai]\nplugin = "anthropic-compatible"\nmodel = "made-up"\n')
+        with store.exclusive(Paths.under(self.home).lock):
+            busy = self.run_kb("decisions", "run")
+        self.assertIsNone(store.get_watermark(self.db, store.STATE, "fail:decisions"), "another run holds the store")
+        code, out, err = self.run_kb("decisions", "run")
+        self.assertEqual((code, out), (1, ""))
+        self.assertRegex(err, r"\Asuperhistory: .*base_url.*\n\Z")
+        self.assertEqual(busy, (code, out, err))
+        self.assertIn("base_url", store.get_watermark(self.db, store.STATE, "fail:decisions") or "nothing recorded")
+        self.db.close()
+        for name in os.listdir(os.path.dirname(self.path)):
+            os.remove(os.path.join(os.path.dirname(self.path), name))
+        self.assertEqual(self.run_kb("decisions", "run"), (code, out, err))
+        self.assertFalse(os.path.exists(self.path), "no store is made to record it in")
 
     def test_a_command_run_in_process_closes_the_database_it_opened(self):
         # A program that runs superhistory's commands in-process would otherwise keep a file handle open for each one, until
@@ -1089,6 +1115,24 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(os.stat(key).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
 
+    def test_a_sign_in_that_is_refused_or_times_out_says_so_in_one_line(self):
+        from kb.sources import gmail
+        self.write_config('auth = "oauth"\nclient_id = "id-1.apps.example.com"\nclient_secret = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')
+        sign_in = gmail.oauth_login
+
+        def refuse(url):
+            asked = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()}
+            answer = urllib.parse.urlencode({"error": "access_denied", "state": asked["state"]})
+            threading.Thread(target=lambda: urllib.request.urlopen(f"{asked['redirect_uri']}/?{answer}").read(),
+                             daemon=True).start()
+
+        for browser, seconds, why in ((refuse, 10, "Google sign-in failed: access_denied"),
+                                      (lambda url: None, 0.05, "the browser sign-in did not finish in time")):
+            with self.subTest(why), mock.patch.object(
+                    gmail, "oauth_login", functools.partial(sign_in, open_browser=browser, timeout=seconds)):
+                self.assertEqual(self.run_cli("login", "mail"), (1, "", f"superhistory: {why}\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "keys")))
+
     def test_login_refuses_a_source_that_does_not_use_oauth(self):
         self.write_config('password = "env:SUPERHISTORY_TEST_CLIENT_SECRET"\n')
         code, _, err = self.run_cli("login", "mail")
@@ -1255,7 +1299,7 @@ class RebuildMarksTest(TempHome):
         self.assertIn("could not carry the supersede marks over (disk I/O error)", err)
         self.assertIn("is kept as it was", err)
         self.assertEqual(self.marks(), before)
-        self.assertNotIn("kb.sqlite.rebuild", os.listdir(os.path.dirname(self.path)))
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.path)) if "rebuild" in n], [], "no half-made store")
 
     def test_a_rebuild_with_no_marks_names_none(self):
         code, out, err = self.run_kb("rebuild")

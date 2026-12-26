@@ -140,10 +140,20 @@ def _quote(text, dollars=True):
     return f'"{text.replace("$", "$$") if dollars else text}"'
 
 
+def _cron_minutes(minutes):
+    """The longest interval no longer than `minutes` that a crontab line keeps evenly: cron counts minutes afresh each
+    hour and hours afresh each day, so only one that divides an hour or a day comes out even."""
+    return max(n for n in range(1, min(minutes, 24 * 60) + 1) if 60 % n == 0 or (n % 60 == 0 and 24 * 60 % n == 0))
+
+
 def _cron_line(kb_path, minutes):
+    """The crontab line that runs an ingest every `minutes`, an interval _cron_minutes() gave."""
     when = f"*/{minutes} * * * *" if minutes < 60 else f"0 */{minutes // 60} * * *"
+    if minutes == 24 * 60:
+        when = "0 0 * * *"
     env = " ".join(f"{k}={shlex.quote(v)}" for k, v in _environment().items())
-    return f"{when} {env} {shlex.quote(kb_path)} ingest"
+    # cron ends the command at a bare %, inside quotes too, and takes the backslash off an escaped one.
+    return f"{when} {env} {shlex.quote(kb_path)} ingest".replace("%", "\\%")
 
 
 def _service_text(kb_path):
@@ -163,9 +173,10 @@ def _timer_text(minutes):
 def _linux_on(config, kb_path, home):
     minutes = _minutes(config)
     if _run("systemctl", "--user", "show-environment")[0]:
-        raise ScheduleError(
-            "systemd has no user manager here, so a timer cannot run. Add this line with `crontab -e` instead:\n"
-            + _cron_line(kb_path, minutes))
+        even = _cron_minutes(minutes)
+        note = "" if even == minutes else f". It runs {_every(even)}, as cron cannot run evenly {_every(minutes)}"
+        raise ScheduleError("systemd has no user manager here, so a timer cannot run. Add this line with `crontab -e` "
+                            f"instead{note}:\n{_cron_line(kb_path, even)}")
     unit_dir = _unit_dir(home)
     _write(unit_dir / SERVICE, _service_text(kb_path).encode("utf-8"))
     _write(unit_dir / TIMER, _timer_text(minutes).encode("utf-8"))

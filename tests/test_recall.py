@@ -86,6 +86,28 @@ class RecallTest(unittest.TestCase):
                                             db=False).splitlines()[0])
         self.assertEqual((row["rank"], row["stale_rank"], row["stale_above"]), (1, 2, False))
 
+    def test_the_command_is_asked_for_more_while_skipped_hits_fill_its_answer(self):
+        db = store.connect(self.db_path)
+        for n in range(130):
+            store.store_item(db, "github", f"skipme{n}", iso(1), "walrus price", f"Walrus price {n}.", {})
+        db.commit()
+        ids = [i for i, in db.execute("SELECT id FROM docs ORDER BY source = 'vault', id")]
+        db.close()
+        fake, asked = os.path.join(self.dir, "fake.py"), os.path.join(self.dir, "asked")
+        with open(fake, "w") as f:  # prints as many records as it is asked for, the offer last of all
+            f.write(f"import sys\nlimit = int(sys.argv[3])\nopen({asked!r}, 'a').write(f'{{limit}}\\n')\n"
+                    f"for n, rid in enumerate({ids}[:limit], 1):\n    print(f'{{n}}. 2026-11-17  git  doc #{{rid}}  t')\n")
+        command = ("--command", f"{sys.executable} {fake}", "--json", "--limit", "5")
+        q = {"q": "walrus price", "want": [{"path": "SALES-OFFER"}]}
+        with mock.patch.dict(os.environ, {"SUPERHISTORY_HOME": self.dir}):
+            row = json.loads(self.run_probe([q], *command, "--skip", "skipme", db=False).splitlines()[0])
+            self.assertEqual(row["rank"], 4, "after the three commits, with every skipped record left out")
+            row = json.loads(self.run_probe([q], *command, "--skip", "skipme", "--skip", "commit", "--skip", "SALES",
+                                            db=False).splitlines()[0])
+        self.assertIsNone(row["rank"], "it stops when the command has no more")
+        with open(asked) as f:
+            self.assertEqual(f.read().split(), ["25", "100", "400"] * 2)
+
     def test_the_command_with_another_store_is_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.run_probe([{"q": "walrus", "want": [{"id": 1}]}], "--command", "superhistory search")

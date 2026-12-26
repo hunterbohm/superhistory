@@ -210,6 +210,7 @@ def read_only(path, run, scratch=None):
                     before[1] is not None, before[2] is not None):
                 continue  # a writer came or went since the look
             try:
+                db.execute("BEGIN")  # one snapshot for every query of the call; closing the connection ends it
                 _check_version(db, path)
             except sqlite3.OperationalError as exc:
                 last = exc

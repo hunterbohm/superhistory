@@ -180,15 +180,31 @@ def _parse(text, path):
     return data
 
 
+def event_entries(data, event, path, grouped=True):
+    """The list under `event` in the parsed file's hooks table, empty when either is absent or null. Raises Unreadable
+    for a shape kb cannot add to: with grouped, each entry must be a group of handlers."""
+    hooks = {} if data.get("hooks") is None else data["hooks"]
+    entries = hooks.get(event) if isinstance(hooks, dict) else hooks
+    if entries is None:
+        return []
+    known = isinstance(hooks, dict) and isinstance(entries, list)
+    if known and grouped:
+        known = all(isinstance(e, dict) and isinstance(e.get("hooks") or [], list)
+                    and all(isinstance(h, dict) for h in e.get("hooks") or []) for e in entries)
+    if not known:
+        raise Unreadable(f"{path} holds hooks in a form {COMMAND} cannot edit; fix it, then run this again")
+    return entries
+
+
 def without_kb(data, event, is_kb, grouped=True):
     """The parsed file as the agent sees it apart from superhistory: superhistory's entries out, a group they alone filled out too, and
-    an empty event list or hooks table counted as absent."""
+    an empty or null event list or hooks table counted as absent."""
     data = copy.deepcopy(data)
-    hooks = data.get("hooks")
-    if not isinstance(hooks, dict) or not isinstance(hooks.get(event), list):
+    hooks = {} if data.get("hooks") is None else data["hooks"]
+    if not isinstance(hooks, dict) or not isinstance(hooks.get(event) or [], list):
         return data
     entries = []
-    for entry in hooks[event]:
+    for entry in hooks.get(event) or []:
         if not grouped:
             if not is_kb(entry):
                 entries.append(entry)
@@ -204,7 +220,7 @@ def without_kb(data, event, is_kb, grouped=True):
     if not entries:
         del hooks[event]
     if not hooks:
-        del data["hooks"]
+        data.pop("hooks", None)
     return data
 
 
@@ -245,7 +261,8 @@ def json_hook_added(text, path, event, name, kb_command, background=False):
     background: the agent runs the hook without waiting for it ("async") and gives its records to the next model
     request, so the user's message goes through at once."""
     data = _parse(text, path)
-    groups = data.setdefault("hooks", {}).setdefault(event, [])
+    groups = event_entries(data, event, path)
+    data["hooks"] = {**(data.get("hooks") or {}), event: groups}
     found = next(((gi, hi, handler) for gi, group in enumerate(groups) for hi, handler in enumerate(group.get("hooks") or [])
                   if is_kb_command(handler.get("command", ""), name)), None)
     wanted = {"type": "command", "command": kb_command, "timeout": BACKGROUND_HOOK_TIMEOUT if background else HOOK_TIMEOUT}
@@ -266,7 +283,7 @@ def json_hook_added(text, path, event, name, kb_command, background=False):
 def has_json_hook(path, event, name, background=False):
     """Whether the file holds kb's hook; with background, one the agent runs without waiting ("async")."""
     try:
-        groups = (_load(path)[1].get("hooks") or {}).get(event) or []
+        groups = event_entries(_load(path)[1], event, path)
     except Unreadable:
         return False
     return any(is_kb_command(h.get("command", ""), name) and (not background or h.get("async") is True)
@@ -287,7 +304,7 @@ def json_hook_removed(text, path, event, name):
     data = _parse(text, path)
     if not text.strip():
         return text, "unchanged"
-    groups = (data.get("hooks") or {}).get(event) or []
+    groups = event_entries(data, event, path)
     kept = []
     removed = False
     for group in groups:

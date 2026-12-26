@@ -133,9 +133,14 @@ def main(argv=None):
     results = []
     for question in load(args.questions):
         if args.command:
-            # Asked for more than --limit, so the skipped hits do not shorten the list.
-            hits = run_command(args.command, db, question["q"], args.limit + SPARE)
-            hits = [h for h in hits if not skipped(h, args.skip)][:args.limit]
+            # Asked for more than --limit, and for more again while the skipped hits leave the list short.
+            asked = args.limit + SPARE
+            while True:
+                found = run_command(args.command, db, question["q"], asked)
+                hits = [h for h in found if not skipped(h, args.skip)][:args.limit]
+                if len(hits) == args.limit or len(found) < asked:
+                    break
+                asked *= 4
         elif settings:
             hits = rerank.rerank(db, settings, question["q"], limit=args.limit,
                                  keep=lambda h: not skipped(h, args.skip))

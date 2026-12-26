@@ -18,10 +18,7 @@ def _config(home):
 def _load(path):
     text = agents.read(path)
     data = agents._parse(text, path)
-    if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict) \
-            or not isinstance(data.get("hooks", {}).get(EVENT, []), list):
-        raise ValueError(path)
-    return text, data, data.get("hooks", {}).get(EVENT, [])
+    return text, data, agents.event_entries(data, EVENT, path, grouped=False)
 
 
 def _is_kb(entry):
@@ -46,10 +43,10 @@ def installed(home):
 def install(home, kb_command):
     path = _config(home)
     try:
-        text, data, _ = _load(path)
+        text, data, entries = _load(path)
     except ValueError:
         return [_unreadable(path)]
-    entries = data.setdefault("hooks", {}).setdefault(EVENT, [])
+    data["hooks"] = {**(data.get("hooks") or {}), EVENT: entries}
     wanted = {"type": "command", "bash": kb_command, "timeoutSec": agents.HOOK_TIMEOUT}
     found = next((e for e in entries if _is_kb(e)), None)
     if found and all(found.get(k) == v for k, v in wanted.items()):

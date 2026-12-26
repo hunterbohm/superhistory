@@ -485,6 +485,15 @@ class DuringIngestTest(BackupCase):
         self.assertEqual(items, made[-1].items)
         self.assertTrue(self.items <= items <= self.items + len(written))
 
+    def test_a_backup_holds_the_rows_still_in_the_wal_file(self):
+        db = store.connect(self.paths.db)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        store.store_item(db, "notes", "w:1", "2026-10-30T10:00:00Z", "Late note", "words not yet in the main file", {})
+        db.commit()
+        self.assertGreater(os.path.getsize(f"{self.paths.db}-wal"), 0)
+        self.assertEqual(self.make().items, self.items + 1)
+
 
 class CommandTest(BackupCase):
     def setUp(self):

@@ -21,7 +21,9 @@ LOG_DAYS = 14
 SEARCH_LIMIT = 25
 TOP = 8
 URL_SCHEMES = ("http://", "https://", "obsidian://", "imessage://", "sms:")
-TURN = re.compile(r"(?:\A|(?<=\n\n))(USER|ASSISTANT|ERROR|RESULT|TOOL [^\s:]+): ")
+# Codex writes a message between two agents as "AGENT <from> -> <to>: ...".
+AGENT = r"AGENT [^\s:]+ -> [^\s:]+"
+TURN = re.compile(rf"(?:\A|(?<=\n\n))(USER|ASSISTANT|ERROR|RESULT|{AGENT}|TOOL [^\s:]+): ")
 LOG_LINE = re.compile(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ (\w+) (.*)")
 RUN_END = re.compile(r"ingest done: (\d+) failures?")
 
@@ -244,14 +246,15 @@ def search_hits(db, query, source_name=None):
 def turn_starts(text):
     """Where a page may start: at a user or assistant turn, or at a tool call that does not follow another call. A result
     stays on its call's page, and calls made together on one, so a page never opens on a result or on the second call of a
-    batch, whose results parse_turns could then pair with the wrong call."""
+    batch, whose results parse_turns could then pair with the wrong call. Another agent's message can arrive inside a batch,
+    so it starts a page only where a call could, and the batch goes on after it."""
     out, before = [], None
     for m in TURN.finditer(text):
-        label = m.group(1)
-        tool = label.startswith("TOOL")
-        if label in ("USER", "ASSISTANT") or (tool and before != "tool"):
+        role = m.group(1).split(" ", 1)[0]
+        if role in ("USER", "ASSISTANT") or (role in ("TOOL", "AGENT") and before != "TOOL"):
             out.append(m.start())
-        before = "tool" if tool else label
+        if role != "AGENT":
+            before = role
     return out
 
 
@@ -277,9 +280,8 @@ def parse_turns(text, safe_start=True):
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         body = text[m.end():end].strip("\n")
-        label = m.group(1)
-        raw.append({"role": "tool" if label.startswith("TOOL") else label.lower(),
-                    "name": label[5:] if label.startswith("TOOL") else None, "text": body, "at": m.start()})
+        role, _, name = m.group(1).partition(" ")
+        raw.append({"role": role.lower(), "name": name or None, "text": body, "at": m.start()})
     # The text carries no id tying a result to its call, so a result is folded into a call only when it follows that call
     # directly and the call stands alone. Calls made together (TOOL A, TOOL B, RESULT, RESULT) cannot be paired by
     # guessing, so their results are shown as results of their own, in order, never under the wrong call.
@@ -292,12 +294,16 @@ def parse_turns(text, safe_start=True):
             lone = before != "tool"
         else:
             turns.append(turn)
-        before = turn["role"]
+        if turn["role"] == "agent":  # it can arrive between a call and its result, or inside a batch
+            lone = False
+        else:
+            before = turn["role"]
     return head, turns
 
 
 def is_session(text):
-    return bool(re.match(r"(?:Claude Code|Codex|Hermes)\b[^\n]* session", text)) and "\n\nUSER: " in text
+    return bool(re.match(r"(?:Antigravity|Claude Code|Codex|Hermes)\b[^\n]* session", text)
+                and re.search(rf"\n\n(?:USER|{AGENT}): ", text))
 
 
 def item(db, catalog, rid, page=None, query=""):

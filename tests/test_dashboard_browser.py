@@ -165,6 +165,28 @@ class BrowserTest(unittest.TestCase):
         self.shot(page, "overview-phone")
         page.close()
 
+    def test_the_chart_follows_every_resize_and_is_drawn_once_for_each(self):
+        page = self.browser.new_page(viewport={"width": 1280, "height": 800})
+        page.goto(self.srv.url)
+        page.wait_for_selector("#chart svg")
+        page.click("text=All 7 projects")
+        page.wait_for_selector("h1:has-text('Projects')")
+        page.go_back()
+        page.wait_for_selector("#chart svg")
+        for width in (1100, 800, 390, 1000):
+            page.set_viewport_size({"width": width, "height": 800})
+            page.wait_for_function("""() => +document.querySelector("#chart svg").getAttribute("width")
+                === document.querySelector("#chart").clientWidth""", timeout=5000)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+        draws = page.evaluate("""() => {
+            const seen = new MutationObserver(() => {});
+            seen.observe(document.querySelector("#act-sub"), { childList: true });
+            dispatchEvent(new Event("resize"));
+            return seen.takeRecords().length;
+        }""")
+        self.assertEqual(draws, 1, "a second visit to the page adds no second draw")
+        page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -245,9 +245,7 @@ def _is_trusted(path, key, digest):
 
 
 def _find(hooks_json):
-    text = agents.read(hooks_json)
-    data = json.loads(text) if text.strip() else {}
-    groups = (data.get("hooks") or {}).get(EVENT) or []
+    groups = agents.event_entries(agents._parse(agents.read(hooks_json), hooks_json), EVENT, hooks_json)
     return next(((gi, hi, handler) for gi, group in enumerate(groups) for hi, handler in enumerate(group.get("hooks") or [])
                  if agents.is_kb_command(handler.get("command", ""), "codex")), None)
 
