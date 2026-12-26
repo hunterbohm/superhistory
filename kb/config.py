@@ -90,13 +90,18 @@ class Secret:
                     value = fh.read()
             except OSError as exc:
                 raise SecretError(f"cannot read {rest}: {exc.strerror}") from None
+            except UnicodeDecodeError:  # its message quotes a byte of the value
+                raise SecretError(f"{rest} holds bytes that are not text, so it is not used as a secret") from None
         else:
             try:
-                proc = subprocess.run(rest, shell=True, capture_output=True, text=True, timeout=SECRET_TIMEOUT)
+                proc = subprocess.run(rest, shell=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                      timeout=SECRET_TIMEOUT)
             except subprocess.TimeoutExpired:
                 raise SecretError(f"`{rest}` gave no answer in {SECRET_TIMEOUT:g} s") from None
             except (OSError, subprocess.SubprocessError) as exc:
                 raise SecretError(f"`{rest}` did not run: {type(exc).__name__}") from None
+            except UnicodeDecodeError:
+                raise SecretError(f"`{rest}` printed bytes that are not text, so it is not used as a secret") from None
             if proc.returncode:
                 raise SecretError(f"`{rest}` exited {proc.returncode}")
             value = proc.stdout

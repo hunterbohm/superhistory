@@ -1,5 +1,6 @@
 import os
 import tempfile
+import traceback
 import unittest
 from unittest import mock
 
@@ -188,6 +189,20 @@ class SecretTest(unittest.TestCase):
         for ref in ("env:SUPERHISTORY_TEST_UNSET_SECRET", "file:/nonexistent/key", "cmd:exit 3", "cmd:true"):
             with self.subTest(ref), self.assertRaises(SecretError):
                 Secret(ref).reveal()
+
+    def test_a_secret_with_a_byte_that_is_not_text_is_refused_without_showing_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "key")
+            with open(path, "wb") as fh:
+                fh.write(b"pelican\xff\n")
+            for ref in (f"cmd:cat {path}", f"file:{path}"):
+                with self.subTest(ref):
+                    with self.assertRaisesRegex(SecretError, "bytes that are not text") as caught:
+                        Secret(ref).reveal()
+                    shown = "".join(traceback.format_exception(None, caught.exception, caught.exception.__traceback__))
+                    self.assertNotIn("pelican", shown)
+                    self.assertNotIn("0xff", shown)
+            self.assertEqual(Secret(f"cmd:cat {path} >&2; echo heron").reveal(), "heron", "a warning is not the secret")
 
     def test_repr_never_shows_the_value(self):
         os.environ["SUPERHISTORY_TEST_SECRET"] = "hidden-value"

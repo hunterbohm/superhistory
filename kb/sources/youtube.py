@@ -72,7 +72,8 @@ class Options:
 
 def run_ytdlp(binary, args, timeout=YTDLP_TIMEOUT):
     try:
-        proc = subprocess.run([binary, *args], capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run([binary, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(mask(f"yt-dlp did not run: {exc}")) from None
     return proc
@@ -179,7 +180,7 @@ def read_videos(options, ids):
         proc = run_ytdlp(options.yt_dlp, args + ["--", *ids], YTDLP_TIMEOUT + PER_VIDEO * len(ids))
         found = {}
         for path in glob.glob(os.path.join(folder, "*.info.json")):
-            with open(path, encoding="utf-8") as fh:
+            with open(path, encoding="utf-8", errors="replace") as fh:
                 info = json.load(fh)
             found[info["id"]] = (info, _captions(folder, info["id"], options.languages))
         # An error about one video leaves it out, and extract decides whether to wait for it; any other error, such

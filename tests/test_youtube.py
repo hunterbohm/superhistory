@@ -305,6 +305,22 @@ class FailureTest(YouTubeCase):
         self.assertNotIn("hunter2hunter2", str(caught.exception))
         self.assertNotIn("WARNING", str(caught.exception))
 
+    def test_one_byte_that_is_not_text_does_not_lose_the_run(self):
+        self.channel.add("v1", self.now - 3 * DAY, description="four MARK found")
+        script = os.path.join(self.channel.folder, "bad-byte")
+        with open(script, "w") as fh:
+            fh.write(f"#!{sys.executable}\nimport glob, os, subprocess, sys\n"
+                     "sys.stderr.buffer.write(b'WARNING: \\xff\\n')\nsys.stderr.flush()\n"
+                     f"code = subprocess.run([{self.channel.path!r}, *sys.argv[1:]]).returncode\n"
+                     "if '-o' in sys.argv:\n"
+                     "    for path in glob.glob(os.path.dirname(sys.argv[sys.argv.index('-o') + 1]) + '/*.json'):\n"
+                     "        data = open(path, 'rb').read()\n"
+                     "        open(path, 'wb').write(data.replace(b'MARK', b'\\xff'))\n"
+                     "sys.exit(code)\n")
+        os.chmod(script, 0o755)
+        [item] = self.read(yt_dlp=script)
+        self.assertIn("four \ufffd found", item.content)
+
     def test_a_missing_yt_dlp_says_so(self):
         self.channel.add("v1", self.now - 3 * DAY)
         with self.assertRaisesRegex(RuntimeError, "yt-dlp did not run"):

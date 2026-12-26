@@ -77,7 +77,8 @@ class Thread(NamedTuple):
 
 def run_gh(binary, args):
     try:
-        proc = subprocess.run([binary, *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+        proc = subprocess.run([binary, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=GH_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(mask(f"gh did not run: {exc}")) from None
     if proc.returncode:
