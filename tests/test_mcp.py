@@ -365,6 +365,23 @@ class ReadOnlyTest(StoreCase):
         self.assertEqual(snapshot(self.tmp.name), before, "and none of the three changed")
         self.assertFalse(os.path.exists(self.paths.cache_dir), "and nothing was copied")
 
+    def test_case_2_a_commit_between_two_queries_of_one_call_is_not_seen_until_the_next(self):
+        writer = self.hold_writer_for()
+        self.addCleanup(writer.close)
+        count = "SELECT count(*) FROM docs"
+
+        def run(db):
+            first = db.execute(count).fetchone()[0]
+            store.store_item(writer, "notes", "n10", "2026-09-06T10:00:00Z", "Heron", "the heron report is late", {})
+            writer.commit()
+            return first, db.execute(count).fetchone()[0]
+
+        self.assertEqual(store.read_only(self.paths.db, run), (2, 2))
+        self.assertEqual(store.read_only(self.paths.db, lambda db: db.execute(count).fetchone()[0]), 3)
+        writer.execute("PRAGMA busy_timeout=0")
+        self.assertEqual(writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0,
+                         "no read is left open to hold the writer up")
+
     def test_a_row_a_writer_deleted_and_not_yet_checkpointed_is_not_served(self):
         writer = store.connect(self.paths.db)
         self.addCleanup(writer.close)
