@@ -124,6 +124,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command and (args.db or args.rerank):
         p.error("--command searches the store SUPERHISTORY_HOME names with its own config; drop --db and --rerank")
+    if args.config and not os.path.exists(args.config):  # config.load() reads a missing file as an empty one
+        p.error(f"no config at {args.config}")
     from kb import config, paths
     if not args.db:
         args.db = paths.Paths.for_user().db

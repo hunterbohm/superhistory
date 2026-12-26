@@ -133,6 +133,8 @@ class RecallTest(unittest.TestCase):
                     mock.patch.dict(os.environ, {"SUPERHISTORY_HOME": home}), contextlib.redirect_stderr(io.StringIO()) as err:
                 row = json.loads(self.run_probe([q], "--json", *flags).splitlines()[0])
                 self.assertEqual((row["rank"], "no config at" in err.getvalue()), (rank, said))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_probe([q], "--config", config + ".missing")
 
     def test_a_question_without_a_wanted_record_is_refused(self):
         with self.assertRaises(SystemExit):
