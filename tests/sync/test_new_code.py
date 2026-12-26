@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import unittest
 
-from kb.sync import keys, relay
+from kb.sync import keys, relay, state
 from kb.sync.client import SyncError
 
 from .network import Network, run_cli
@@ -96,6 +96,10 @@ class ShownCodeTest(unittest.TestCase):
         rc, out, codes = self.kb("a", "sync", "recovery-code", "--new", cut="POST /sync/rotate", lost=False)
         self.assertEqual(rc, 1)
         self.assertIn("Keep your old recovery code as well", out)
+        for code, says in ((codes[0], "is not the one in effect"), (old, "is in effect")):
+            rc, out, _ = self.kb("a", "sync", "recover", typed=(code,))
+            self.assertEqual(rc, 0)
+            self.assertIn(f"That recovery code {says}", out)
         self.assertEqual(self.recovers("b", old)[0], 0)
 
     def test_a_recovery_shows_its_code_and_can_be_finished_wherever_it_stopped(self):
@@ -111,17 +115,19 @@ class ShownCodeTest(unittest.TestCase):
                 self.assertNotEqual(self.recovers("c", old)[0], 0, "the old code is out of effect")
                 rc, out, again = self.kb("b", "sync", "recover", typed=(old,))
                 self.assertEqual((rc, again), (0, []), out)
-                self.assertIn("The last recovery code it showed is in effect", out)
+                self.assertIn("That recovery code is not the one in effect", out)
+                self.assertIn("That recovery code is in effect", self.kb("b", "sync", "recover", typed=(codes[0],))[1])
                 self.assertEqual(self.recovers("d", codes[0])[0], 0, "the code that was shown opens the group")
 
     def test_a_recovery_that_stops_before_its_change_starts_again(self):
         old = self.set_up()
         self.kb("b", *LOGIN, "computer 2")
-        rc, out, codes = self.kb("b", "sync", "recover", typed=(old,), cut="PUT /v1/roster")
-        self.assertEqual((rc, codes), (1, []), out)
-        rc, out, _ = self.kb("b", "sync")
-        self.assertEqual(rc, 1)
-        self.assertIn("not in the sync group yet. Run `superhistory sync recover`", out)
+        for cut, shown in (("PUT /v1/roster", 0), ("POST /sync/rotate", 1)):
+            rc, out, codes = self.kb("b", "sync", "recover", typed=(old,), cut=cut, lost=False)
+            self.assertEqual((rc, len(codes)), (1, shown), out)
+            rc, out, _ = self.kb("b", "sync")
+            self.assertEqual(rc, 1)
+            self.assertIn("not in the sync group yet. Run `superhistory sync recover`", out)
         self.assertEqual(self.recovers("b", old)[0], 0)
 
     def test_a_computer_in_a_group_with_others_has_nothing_to_recover(self):
@@ -200,6 +206,19 @@ class ClockAheadTest(unittest.TestCase):
         b.sync()
         self.assertEqual(b.text("notes", first)["rows"], ["written once the clock is right"])
 
+    def test_the_relays_clock_does_not_date_a_record(self):
+        world = World()
+        self.addCleanup(world.close)
+        (a, b), _ = world.group("computer 1", "computer 2")
+
+        class Early:
+            date = 0.0
+            request = staticmethod(world.fake.request)
+        a.client.relay.t = Early()
+        key = a.item("notes", "first", "made up")
+        a.sync()
+        self.assertGreater(state.version(a.db, ("item", "notes", key, ""))[0], (world.now - 60) * 1000)
+
     def test_the_transport_reads_the_servers_clock_from_its_answers(self):
         for said, read in (("Sat, 26 Dec 2026 07:28:00 GMT", 1798270080), ("soon", None), (None, None)):
             with self.subTest(said):
@@ -209,9 +228,9 @@ class ClockAheadTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         transport = relay.HttpTransport(url)
-        self.assertIsNone(relay.Relay(transport, "t" * 32).now_ms(), "nothing asked yet")
+        self.assertIsNone(relay.App(transport).now_ms(), "nothing asked yet")
         transport.request("GET", "/healthz")
-        self.assertAlmostEqual(relay.Relay(transport, "t" * 32).now_ms() / 1000, fake.clock(), delta=60)
+        self.assertAlmostEqual(relay.App(transport).now_ms() / 1000, fake.clock(), delta=60)
 
 
 if __name__ == "__main__":

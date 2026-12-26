@@ -198,7 +198,10 @@ def cmd_recover(client, args):
                    "the old one to finish.") as reveal:
         code = client.recover(secret, _show_code, reveal)
     if code is None:
-        print("This computer is already the only one in the sync group. The last recovery code it showed is in effect.")
+        print("This computer is already the only one in the sync group.")
+        print("That recovery code is in effect." if client.is_recovery_code(secret) else
+              "That recovery code is not the one in effect. If you kept another, run this again with it to check it, or "
+              f"run `{COMMAND} sync recovery-code --new` to get a new one.")
     else:
         print("Recovered. This is now the only computer in the group.")
 

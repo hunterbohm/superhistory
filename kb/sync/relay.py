@@ -424,6 +424,11 @@ class App:
     def __init__(self, transport):
         self.t = transport
 
+    def now_ms(self):
+        """The app's clock as its last answer gave it, or None when none did."""
+        date = getattr(self.t, "date", None)
+        return None if date is None else int(max(date, 0) * 1000)
+
     def _call(self, token, method, path, body=None):
         """Every body the app gets passes the chokepoint first. A device's public keys pass as they are."""
         return _call(self.t, token, method, path, None if body is None else egress.clean(body, passing=PUBLIC_KEYS))
@@ -523,11 +528,6 @@ class App:
 class Relay:
     def __init__(self, transport, token):
         self.t, self.token = transport, token
-
-    def now_ms(self):
-        """The relay's clock as its last answer gave it, or None when none did."""
-        date = getattr(self.t, "date", None)
-        return None if date is None else int(max(date, 0) * 1000)
 
     def _get(self, path):
         return _json(_call(self.t, self.token, "GET", path))

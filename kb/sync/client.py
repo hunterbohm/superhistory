@@ -286,12 +286,12 @@ class SyncClient:
         return int(self.clock() * 1000)
 
     def _version_ms(self):
-        """The time a new version starts from: this computer's clock, or the relay's when that is earlier. Every
-        computer refuses a version more than a day past its own clock, and takes nothing after the pack that holds it,
-        so a clock that runs far ahead here may not reach one. A version still climbs past the item's last, whatever
-        the relay's clock says."""
-        now, relays = self._now_ms(), self.relay.now_ms()
-        return now if relays is None else min(now, relays)
+        """The time a new version starts from: this computer's clock, or the app's when that is earlier. Every computer
+        refuses a version more than a day past its own clock, and takes nothing after the pack that holds it, so a
+        clock that runs far ahead here may not reach one. The relay's clock is never asked: one that named an early
+        time could put this computer's newest mark behind another computer's older one."""
+        now, apps = self._now_ms(), self.app.now_ms()
+        return now if apps is None else min(now, apps)
 
     def _require_keys(self):
         """`superhistory sync login` makes the device keys and registers them with the app. Keys made anywhere else would match nothing
@@ -1438,6 +1438,12 @@ class SyncClient:
         self.compact()
         return Removal(cleared=landed, recovery_code_due=self.recovery_code_due())
 
+    def is_recovery_code(self, code):
+        """Whether `code` is the recovery code in effect, by the keys this computer holds."""
+        rident, rtag = keys.recovery_keys(keys.parse_recovery_code(code))
+        held = self.keyring.recovery
+        return (held["recipient"], held["tag"]) == (keys.recipient_of(rident), rtag)
+
     def recovery_code_due(self):
         since = self.keyring.recovery["since"]
         return any(e["removed"] and e["removed"]["in_version"] > since for e in self.roster.entries)
@@ -1458,7 +1464,8 @@ class SyncClient:
         """Rebuild from the recovery code on a freshly signed-in computer, then revoke every other computer, and record
         this one as the group's first member, once the person approves that in the browser, which `show` points them to.
         Returns the new recovery code, which `reveal` is given before it can take effect, or None when this computer is
-        the group's only one already, as when an earlier try stopped after the relay took its change."""
+        the group's only one already, as when an earlier try stopped after the relay took its change. `code` may then be
+        an old one or one that never took effect: is_recovery_code() says."""
         try:
             secret = keys.parse_recovery_code(code)
         except ValueError:
@@ -1536,6 +1543,8 @@ class SyncClient:
     def _run_once(self):
         report = self.pull()
         self._assert_members()
+        if self.roster.entry(self.device_id) is None:
+            raise SyncError(f"This computer is not in the sync group yet. Run `{COMMAND} sync recover` again.")
         if self._finish_removals(report):
             report.stalled = report.stalled or "a removed computer still holds the current key, so nothing was sent"
             return report
@@ -1559,8 +1568,6 @@ class SyncClient:
             if held:
                 raise SyncError(self._taken_message(held, f"run `{COMMAND} sync` again"))
             me = ro.entry(self.device_id)
-            if me is None:
-                raise SyncError(f"This computer is not in the sync group yet. Run `{COMMAND} sync recover` again.")
             if me["accounts"] == mine:
                 return
             new_ro = roster.Roster(roster.new_link(
