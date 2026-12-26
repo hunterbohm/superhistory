@@ -19,6 +19,8 @@ from kb.sources import Excludes, Gone, Item, Progress, Run
 COMMIT_SECONDS = 2
 # How long one ingest spends masking older rows again; the rest wait for the next ingest, read masked meanwhile.
 REMASK_SECONDS = 60
+# A run that leaves a source with this many items fewer, and this share of them, says so in the log.
+DROP_MIN, DROP_SHARE = 50, 0.2
 
 
 _UNBUILT = object()
@@ -88,6 +90,11 @@ def _forget_mark_if_settings_changed(db, source, host):
         store.set_watermark(db, source.name, key, digest)
 
 
+def _stored_ids(db, source, prefix):
+    return [r[0] for r in db.execute("SELECT DISTINCT source_id FROM docs WHERE source=? AND substr(source_id, 1, ?) = ?",
+                                     (source, len(prefix), prefix))]
+
+
 def run_unit(db, source, host, reader, log, prefix):
     """Read one source on one host: store each event under `prefix`, move the watermark to the largest mark seen, and
     prune items whose files are gone when the type lists them. A prune deletes only under `prefix`."""
@@ -96,6 +103,7 @@ def run_unit(db, source, host, reader, log, prefix):
     seen = changed = 0
     mark = None
     started = committed = time.time()
+    held = len(_stored_ids(db, source.name, prefix)) if source.type.live_ids else 0
     for event in reader.events(source, since):
         if holds_secret(json.dumps(event.mark, default=str)):
             log.warning("%s@%s: skipped an event whose position looks like it holds a secret", source.name, host)
@@ -127,13 +135,16 @@ def run_unit(db, source, host, reader, log, prefix):
     if source.type.live_ids:
         db.commit()
         live = {prefix + sid for sid in reader.live_ids(source) if not secret_in_id(sid)}
-        stored = [] if not live else [r[0] for r in db.execute(
-            "SELECT DISTINCT source_id FROM docs WHERE source=? AND substr(source_id, 1, ?) = ?",
-            (source.name, len(prefix), prefix))]
+        stored = _stored_ids(db, source.name, prefix) if live else []
         for sid in stored:
             if sid not in live:
                 store.delete_item(db, source.name, sid)
                 pruned += 1
+        # Items that moved, as when a folder is renamed, are stored under their new ids in the same run: none is lost.
+        lost = held - (len(stored) - pruned)
+        if pruned and lost >= max(DROP_MIN, DROP_SHARE * held):
+            log.warning("%s@%s: lost %d of its %d stored items, whose files are gone. If nobody deleted them, a folder "
+                        "it reads is missing or was replaced", source.name, host, lost, held)
     store.record_ok(db, f"{source.name}@{host}")
     store.clear_away(db, host)
     db.commit()
