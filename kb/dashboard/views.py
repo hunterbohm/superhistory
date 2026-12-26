@@ -302,7 +302,7 @@ def parse_turns(text, safe_start=True):
 
 
 def is_session(text):
-    return bool(re.match(r"(?:Claude Code|Codex|Hermes)\b[^\n]* session", text)
+    return bool(re.match(r"(?:Antigravity|Claude Code|Codex|Hermes)\b[^\n]* session", text)
                 and re.search(rf"\n\n(?:USER|{AGENT}): ", text))
 
 

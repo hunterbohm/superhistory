@@ -381,6 +381,16 @@ class TranscriptTest(Served):
         page = self.api("item?id=1")
         self.assertEqual([t["role"] for t in page["turns"]], ["agent", "assistant"])
 
+    def test_every_agents_session_reads_as_turns(self):
+        for n, head in enumerate(("Antigravity session in ~/x (gemini-4-neon)", "Antigravity session in ?",
+                                  "Claude Code session in ~/x (main)", "Codex session in ~/x",
+                                  "Hermes cli session, profile default")):
+            self.add(f"s{n}", "s", "2026-09-01T10:00:00Z", "pelican", head + "\n\nUSER: hi\n\nASSISTANT: hello", {"cwd": "/x"})
+        self.serve()
+        for rid in range(1, 6):
+            page = self.api(f"item?id={rid}")
+            self.assertEqual([t["role"] for t in page.get("turns", ())], ["user", "assistant"], page)
+
     def test_a_page_that_opens_inside_a_batch_pairs_no_result_with_its_first_call(self):
         _, turns = views.parse_turns("TOOL B: two\n\nRESULT: for a\n\nASSISTANT: x", safe_start=False)
         self.assertEqual([t["role"] for t in turns], ["tool", "result", "assistant"])
