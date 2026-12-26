@@ -595,6 +595,38 @@ class GuardedJsonWritesTest(unittest.TestCase):
                 self.assertNotIn("skipped", self.act(name, "uninstall"))
                 self.assertEqual(json.loads(self.text(name)), original)
 
+    EVENTS = {"claude-code": "UserPromptSubmit", "codex": "UserPromptSubmit", "copilot": "userPromptSubmitted"}
+
+    def test_a_hooks_table_or_event_that_is_null_or_empty_is_filled_in(self):
+        others = {"model": "user", "saved": [1, None]}
+        stop = [{"hooks": [{"type": "command", "command": "echo done"}]}]
+        for name, event in self.EVENTS.items():
+            for hooks in (None, {}, {event: None}, {event: []}, {event: None, "Stop": stop}):
+                with self.subTest(agent=name, hooks=hooks):
+                    kept = {"Stop": stop} if hooks and "Stop" in hooks else {}
+                    self.put(name, json.dumps({**others, "hooks": hooks}))
+                    agent = agents.load(name)
+                    self.assertFalse(agent.installed(self.home))
+                    self.assertEqual(self.act(name, "install")[0], "added")
+                    self.assertTrue(agent.installed(self.home))
+                    after = json.loads(self.text(name))
+                    self.assertEqual(len(after["hooks"].pop(event)), 1)
+                    self.assertEqual(after, {**others, "hooks": kept})
+                    self.assertEqual(self.act(name, "uninstall")[0], "removed")
+                    self.assertEqual(json.loads(self.text(name)), {**others, **({"hooks": kept} if kept else {})})
+
+    def test_hooks_in_a_form_it_does_not_know_are_left_alone(self):
+        for name, event in self.EVENTS.items():
+            for hooks in ([], "x", {event: {}}, {event: "x"}) + (() if name == "copilot" else (
+                    {event: [None]}, {event: [{"hooks": "x"}]}, {event: [{"hooks": [None]}]})):
+                with self.subTest(agent=name, hooks=hooks):
+                    text = json.dumps({"model": "user", "hooks": hooks})
+                    self.put(name, text)
+                    self.assertFalse(agents.load(name).installed(self.home))
+                    self.assertEqual(self.act(name, "install")[0], "skipped")
+                    self.assertEqual(self.act(name, "uninstall")[0], "skipped")
+                    self.assertEqual(self.text(name), text)
+
     def test_a_wrong_json_edit_writes_nothing(self):
         def also_drops_a_setting(text, path, event, name):
             new, action = removed(text, path, event, name)
