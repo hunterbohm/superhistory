@@ -1,7 +1,9 @@
 """A store put back from a backup, or built again from its sources, keeps what it holds and loses nothing it had sent."""
+import math
 import os
 import shutil
 import unittest
+from datetime import datetime, timezone
 
 from kb import store
 from kb.sync import records, state
@@ -34,6 +36,12 @@ class RestoredStoreTest(unittest.TestCase):
         computer.client = None
         os.remove(computer.store)
         computer.open()
+
+    def ingested(self, computer):
+        """As an ingest leaves the store: with the time it read every source."""
+        store.set_watermark(computer.db, store.STATE, "last_ingest",
+                            datetime.fromtimestamp(self.world.now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        computer.db.commit()
 
     def text(self, computer, key):
         item = computer.text("notes", key)
@@ -87,6 +95,40 @@ class RestoredStoreTest(unittest.TestCase):
         self.all_sync(a, b)
         self.assertEqual([self.text(c, key) for c in (a, b)], ["third text, read before the first sync"] * 2)
 
+    def test_an_edit_the_backup_held_unsent_gives_way_to_what_was_sent_after_it(self):
+        a, b = self.a, self.b
+        key = a.item("notes", "plan", "first text")
+        self.all_sync(a, b)
+        a.item("notes", "plan", "second text")
+        self.ingested(a)
+        self.back_up(a)
+        self.world.tick(60)
+        a.item("notes", "plan", "third text")
+        self.all_sync(a, b)
+        self.restore(a)
+        self.all_sync(a, b)
+        self.assertEqual([self.text(c, key) for c in (a, b)], ["third text"] * 2, "nothing was read since the backup")
+        self.restore(a)
+        self.world.tick(60)
+        a.item("notes", "plan", "fourth text")
+        self.ingested(a)
+        self.all_sync(a, b)
+        self.assertEqual([self.text(c, key) for c in (a, b)], ["fourth text"] * 2)
+
+    def test_a_backup_put_back_after_the_last_pull_signs_nothing_over_what_was_sent(self):
+        a, b = self.a, self.b
+        a.item("notes", "old", "first text")
+        self.all_sync(a, b)
+        self.back_up(a)
+        new = a.item("notes", "new", "written after the backup")
+        self.all_sync(a, b)
+        self.restore(a)
+        a.item("notes", "old", "second text")
+        a.client.push()
+        self.all_sync(b, a)
+        self.assertEqual([self.text(c, new) for c in (a, b)], ["written after the backup"] * 2)
+        self.assertEqual(self.text(b, a.key("old")), "second text")
+
     def test_a_rebuilt_store_keeps_what_it_read_before_its_first_sync(self):
         a, b = self.a, self.b
         plan, lost, same = (b.item("notes", n, f"{n}, first text") for n in ("plan", "lost", "same"))
@@ -107,10 +149,11 @@ class RestoredStoreTest(unittest.TestCase):
         store.delete_item(b.db, "notes", key)
         self.all_sync(b, a)
         self.assertFalse(a.has("notes", key))
-        self.rebuild(b)
-        b.item("notes", "plan", "the file is back")
-        self.all_sync(b, a)
-        self.assertEqual([self.text(c, key) for c in (a, b)], ["the file is back"] * 2)
+        for text in ("the file is back", "first text"):  # with another text, and as it was sent before the delete
+            self.rebuild(b)
+            b.item("notes", "plan", text)
+            self.all_sync(b, a)
+            self.assertEqual([self.text(c, key) for c in (a, b)], [text] * 2)
 
     def test_a_summary_of_an_older_text_stays_out_of_a_rebuilt_store(self):
         a, b = self.a, self.b
@@ -159,7 +202,7 @@ class RestoredStoreTest(unittest.TestCase):
                 "ts": "2026-10-01", "title": "Plan", "meta": {"hash": f"hash {v}"}, "rows": [text]})
         with state.tx(b.db):
             for rec in (record(1, "password: " + "hunter2-made-up-Zq81"), record(2, "the second text")):
-                records.apply(b.db, [rec], b.prefix, adopting=True)
+                records.apply(b.db, [rec], b.prefix, adopting=math.inf)
                 self.assertNotIn("made-up", self.text(b, key))
         self.assertEqual(self.text(b, key), "the second text")
 

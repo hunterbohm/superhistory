@@ -546,29 +546,39 @@ _WRITE = {"item": _write_item, "gone": lambda db, rec: store.delete_item(db, rec
           "summary": _write_summary, "supersede": _write_mark}
 
 
+KEPT = " kept"
+
+
 def _note_sent(db, rec, written=True):
     """A rebuilt or restored store fills sync_sent from its own records, so its next push sends only real changes. Where
     the row `written` is not the record's own, as when today's mask changed it, the digest names both: the next push
-    sends the row, and _changed_here() still knows it as this record's."""
+    sends the row, and _changed_here() still knows it as this record's. Not `written`, the store's own copy won, and
+    KEPT says so to every later record, until adopted() takes it off."""
     if rec.kind == "gone":
         state.drop_sent(db, rec.key)
         state.drop_sent(db, ("summary", rec.source, rec.source_id, ""))
     elif rec.kind == "summary" and not rec.body["rows"]:
         state.drop_sent(db, rec.key)
     else:
-        sent, held = _DIGEST[rec.kind](rec.body), _held(db, rec.key)[1] if written else None
-        state.set_sent(db, rec.key, sent if held in (sent, None) else f"{sent} {held}")
+        sent, held = _DIGEST[rec.kind](rec.body), _held(db, rec.key)[1]
+        state.set_sent(db, rec.key, f"{sent}{KEPT}" if not written else sent if held in (sent, None) else f"{sent} {held}")
+
+
+def adopted(db):
+    """Every own record is read: from here sync_sent holds plain digests again, and what differs goes out."""
+    db.execute("UPDATE sync_sent SET digest = substr(digest, 1, length(digest) - ?) WHERE digest LIKE ?", (len(KEPT), f"%{KEPT}"))
 
 
 def _changed_here(db, key):
     """Whether this store holds something else under `key` than what sync_sent says went out or came back: written,
-    changed or deleted here since, so newer than any record of this computer's that is still to come. A summary goes
-    with its item: one of a text the item no longer has here is out, and one this store lacks may still come."""
-    sent, held = state.sent_digest(db, key), _held(db, key)[1]
-    differs = held != (sent and sent.split()[-1])
+    changed or deleted here since. A summary goes with its item: one of a text the item no longer has here is out, and
+    one this store lacks may still come."""
+    sent, held = (state.sent_digest(db, key) or "").split() or [None], _held(db, key)[1]
     if key[0] == "summary":
-        return (held is not None and differs) or _changed_here(db, ("item", *key[1:]))
-    return differs
+        item = ("item", *key[1:])
+        return (held is not None and held != sent[-1]
+                or _held(db, item)[1] not in ((state.sent_digest(db, item) or "").split() or [None]))
+    return held != sent[-1]
 
 
 def _apply_one(db, rec, own, adopting, cleared, write):
@@ -584,7 +594,7 @@ def _apply_one(db, rec, own, adopting, cleared, write):
     have = state.version(db, rec.key)
     if have and rec.v <= have[0]:
         return 0
-    if mine and _changed_here(db, rec.key):  # read from its source again since: it stays, and the next push sends it
+    if mine and rec.v < adopting and _changed_here(db, rec.key):  # read again since: it stays, and the next push sends it
         state.set_version(db, rec.key, rec.v, gone=rec.kind == "gone")
         _note_sent(db, rec, written=False)
         return 0
@@ -609,8 +619,9 @@ def _apply_one(db, rec, own, adopting, cleared, write):
 def apply(db, recs, own, cleared=frozenset(), adopting=False, write=_WRITE):
     """Write records into a store: Item and Gone, then Summary, then Supersede, each only when newer.
 
-    Skips `Item`, `Gone` and `Summary` under `own` and marks `own` made, unless `adopting` (a new, rebuilt or restored
-    store), which takes each one this computer has not changed since it was sent.
+    Skips `Item`, `Gone` and `Summary` under `own` and marks `own` made, unless `adopting`: a new, rebuilt or restored
+    store passes when it read its sources, in ms. It takes each of those records but one made before then, of what
+    changed here since it was sent.
     Skips every record written by an install in `cleared`. `write` maps each kind to the function that writes it into
     this kind of store. Runs inside the caller's transaction. Returns how many records were skipped because an id in
     them holds a secret; the ids themselves are never kept or shown.
