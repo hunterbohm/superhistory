@@ -1034,9 +1034,25 @@ def _owner(config):
     return config.decisions.owner
 
 
+def _record_failure(paths, unit, exc):
+    """Records a failure that came before the command opened the store, if there is one it can write to now. Never
+    raises, so the command still reports `exc`."""
+    if not os.path.exists(paths.db):
+        return
+    with contextlib.suppress(OSError, sqlite3.Error, store.NeedsRebuild), store.exclusive(paths.lock) as held:
+        if held:
+            with contextlib.closing(store.connect(paths.db)) as db:
+                store.record_failure(db, unit, exc)
+
+
 def cmd_decisions_run(paths, config, args):
     owner = _owner(config)
-    ask = decisions.asker(ai.load(config.ai))
+    try:
+        ask = decisions.asker(ai.load(config.ai))
+    except Exception as exc:
+        if config.ai:  # with none set up the pass is not in use, so `stats` has nothing to call failing
+            _record_failure(paths, "decisions", exc)
+        raise
     log = _logger(paths)
     with store.exclusive(paths.lock) as held:
         if not held:

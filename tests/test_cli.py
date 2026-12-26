@@ -144,6 +144,28 @@ class CliTest(TempHome):
         self.assertEqual(code, 1)
         self.assertIn("model down", store.get_watermark(self.db, store.STATE, "fail:decisions"))
 
+    def test_a_decisions_run_whose_model_cannot_be_loaded_records_it_and_reports_as_before(self):
+        from kb.paths import Paths
+        owner = 'machine = "studio"\n[decisions]\nowner = ["Sam"]\n'
+        self.write_config(owner)
+        code, _, err = self.run_kb("decisions", "run")
+        self.assertEqual((code, err), (1, "superhistory: no AI plug-in is set up; run `superhistory setup`\n"))
+        self.assertIsNone(store.get_watermark(self.db, store.STATE, "fail:decisions"), "the pass is not in use")
+        self.write_config(owner + '[ai]\nplugin = "anthropic-compatible"\nmodel = "made-up"\n')
+        with store.exclusive(Paths.under(self.home).lock):
+            busy = self.run_kb("decisions", "run")
+        self.assertIsNone(store.get_watermark(self.db, store.STATE, "fail:decisions"), "another run holds the store")
+        code, out, err = self.run_kb("decisions", "run")
+        self.assertEqual((code, out), (1, ""))
+        self.assertRegex(err, r"\Asuperhistory: .*base_url.*\n\Z")
+        self.assertEqual(busy, (code, out, err))
+        self.assertIn("base_url", store.get_watermark(self.db, store.STATE, "fail:decisions") or "nothing recorded")
+        self.db.close()
+        for name in os.listdir(os.path.dirname(self.path)):
+            os.remove(os.path.join(os.path.dirname(self.path), name))
+        self.assertEqual(self.run_kb("decisions", "run"), (code, out, err))
+        self.assertFalse(os.path.exists(self.path), "no store is made to record it in")
+
     def test_a_command_run_in_process_closes_the_database_it_opened(self):
         # A program that runs superhistory's commands in-process would otherwise keep a file handle open for each one, until
         # its garbage collector ran, and run out of them.
