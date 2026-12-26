@@ -19,6 +19,8 @@ from kb.sources import Excludes, Gone, Item, Progress, Run
 COMMIT_SECONDS = 2
 # How long one ingest spends masking older rows again; the rest wait for the next ingest, read masked meanwhile.
 REMASK_SECONDS = 60
+# A run that removes this many of a source's items, and this share of them, more than it stored says so in the log.
+DROP_MIN, DROP_SHARE = 50, 0.2
 
 
 _UNBUILT = object()
@@ -134,6 +136,11 @@ def run_unit(db, source, host, reader, log, prefix):
             if sid not in live:
                 store.delete_item(db, source.name, sid)
                 pruned += 1
+        # Items that moved, as when a folder is renamed, are stored under their new ids in the same run, so they count
+        # in `changed`.
+        if pruned - changed >= max(DROP_MIN, DROP_SHARE * len(stored)):
+            log.warning("%s@%s: removed %d of its %d stored items, whose files are gone. If nobody deleted them, a folder "
+                        "it reads is missing or was replaced", source.name, host, pruned, len(stored))
     store.record_ok(db, f"{source.name}@{host}")
     store.clear_away(db, host)
     db.commit()
