@@ -21,7 +21,9 @@ each found in the title or text, case ignored). Ids change when ingest refreshes
 Each line printed is one question: whether a wanted record is in the top --top, its rank (- when not in the first
 --limit), and "STALE" when a stale record ranks above it. The last lines total them. With --command the ids are read
 from the command's printed results and each is looked up in the store, so the same matchers apply; --command reads
-the store SUPERHISTORY_HOME names, so it takes no --db. --rerank searches as `superhistory search` does with [search]
+the store SUPERHISTORY_HOME names, so it takes no --db. Search ranks by the source types in the config at --config, or
+in the user's: with neither, no source counts as notes, the ranks are not the installed command's, and a line on
+standard error says so. --rerank searches as `superhistory search` does with [search]
 rerank on: it reads the config at --config, or the user's, and turns rerank on whatever the file says, so one question
 file compares both orders. It calls the [ai] model for each question of two or more words.
 
@@ -118,16 +120,23 @@ def main(argv=None):
     p.add_argument("--skip", action="append", default=[], help="leave out hits whose path holds this text")
     p.add_argument("--json", action="store_true", help="one JSON result per line")
     p.add_argument("--rerank", action="store_true", help="let the [ai] model order the hits, as kb.rerank does")
-    p.add_argument("--config", help="the config file --rerank reads (default: the user's)")
+    p.add_argument("--config", help="the config file to rank by, and --rerank reads (default: the user's)")
     args = p.parse_args(argv)
     if args.command and (args.db or args.rerank):
         p.error("--command searches the store SUPERHISTORY_HOME names with its own config; drop --db and --rerank")
+    if args.config and not os.path.exists(args.config):  # config.load() reads a missing file as an empty one
+        p.error(f"no config at {args.config}")
     from kb import config, paths
     if not args.db:
         args.db = paths.Paths.for_user().db
-    settings = None
+    settings, config_file = None, args.config or paths.Paths.for_user().config_file
+    if args.config:
+        search._TYPES = {s.name: s.type_name for s in config.load(config_file).sources}
+    elif not args.command and not os.path.exists(config_file):
+        print(f"no config at {config_file}, so no source counts as notes and the ranks are not the installed command's: "
+              "set SUPERHISTORY_HOME or pass --config", file=sys.stderr)
     if args.rerank:
-        settings = config.load(args.config or paths.Paths.for_user().config_file)
+        settings = config.load(config_file)
         settings = dataclasses.replace(settings, search=dataclasses.replace(settings.search, rerank=True))
     db = store.connect(args.db, readonly=True)
     results = []
