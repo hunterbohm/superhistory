@@ -327,7 +327,7 @@ async function overviewPage() {
     $("#range").onclick = e => { const b = e.target.closest("button"); if (!b) return; range = +b.dataset.d; try { localStorage.setItem("range", range); } catch (x) { /* private mode */ } draw(); };
     $("#tabletoggle").onclick = e => { const t = $("#acttable"); t.hidden = !t.hidden; e.target.setAttribute("aria-expanded", !t.hidden); e.target.textContent = t.hidden ? "Show as table" : "Hide table"; };
     draw();
-    addEventListener("resize", () => { if ($("#chart")) draw(); }, { once: true });
+    window.onresize = () => { if ($("#chart")) draw(); };  // set, not added: each visit to this page takes the last one's place
     wireStrip(D);
     if (location.hash === "#health") $("#health").scrollIntoView();
   };
