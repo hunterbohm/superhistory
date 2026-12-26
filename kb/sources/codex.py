@@ -63,7 +63,7 @@ def _clip(text, n):
 def _parts_text(parts):
     if isinstance(parts, str):
         return parts
-    return " ".join(x.get("text", "") for x in parts or [] if isinstance(x, dict) and x.get("type") != "input_image")
+    return " ".join(x.get("text") or "" for x in parts or [] if isinstance(x, dict) and x.get("type") != "input_image")
 
 
 def _call_args(arguments, name=None):
@@ -132,7 +132,7 @@ def _message_lines(payload):
     for part in payload.get("content") or []:
         if not isinstance(part, dict) or part.get("type") not in ("input_text", "output_text"):
             continue
-        text = part.get("text", "").strip()
+        text = (part.get("text") or "").strip()
         if text and not (role == "user" and _is_injected(text)) and not is_auth_code(text):
             yield label, text
 

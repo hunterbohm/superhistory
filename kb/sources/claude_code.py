@@ -48,7 +48,7 @@ def _tool_input(inp, name=None):
 def _result_text(part):
     content = part.get("content")
     if isinstance(content, list):
-        return " ".join(x.get("text", "") for x in content if isinstance(x, dict))
+        return " ".join(x.get("text") or "" for x in content if isinstance(x, dict))
     return str(content or "")
 
 
@@ -89,7 +89,7 @@ def render(path, mark):
                     continue
                 ptype = part.get("type")
                 if ptype == "text":
-                    text = REMINDER.sub("", part.get("text", "")).strip()
+                    text = REMINDER.sub("", part.get("text") or "").strip()
                     if not text or is_auth_code(text):
                         continue
                     if kind == "user":
