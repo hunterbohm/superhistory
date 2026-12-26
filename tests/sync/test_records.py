@@ -242,11 +242,15 @@ class StoreToStoreTest(unittest.TestCase):
         self.assertNotIn(f"{A}\n:n.md", mine)
         self.assertEqual({key[2] for key, _, _ in records.changes(self.a, A)}, mine)
 
-        records.drop_lacking(self.a, A, present=set())
         unowned = {sid for sid in IDS if not records.has_owner(sid)}
         self.assertIn("notes:n.md", unowned)
-        self.assertEqual({r[0] for r in self.a.execute("SELECT DISTINCT source_id FROM docs")}, mine | unowned,
-                         "a snapshot's cleanup deletes only items another install owns")
+        for sid in set(IDS) - unowned:  # as one sent or received by sync has
+            state.set_version(self.a, ("item", "notes", sid, ""), 1)
+        read_here = f"{B}@desk:n.md"
+        put_item(self.a, "notes", read_here, "2026-10-01", "T", "read by this computer under an earlier install id", {})
+        records.drop_lacking(self.a, A, present=set())
+        self.assertEqual({r[0] for r in self.a.execute("SELECT DISTINCT source_id FROM docs")}, mine | unowned | {read_here},
+                         "a snapshot's cleanup deletes only items that came from another install")
 
     def test_marks_on_items_no_install_owns_stay_home(self):
         put_item(self.a, "notes", f"{A}:new", "2026-10-01", "New", "replacement", {})

@@ -72,6 +72,11 @@ def sent(db):
     return {tuple(r[:4]): r[4] for r in db.execute("SELECT lane, source, source_id, marker, digest FROM sync_sent")}
 
 
+def sent_digest(db, key):
+    row = db.execute("SELECT digest FROM sync_sent WHERE lane=? AND source=? AND source_id=? AND marker=?", key).fetchone()
+    return row[0] if row else None
+
+
 def has_sent(db):
     return db.execute("SELECT 1 FROM sync_sent LIMIT 1").fetchone() is not None
 

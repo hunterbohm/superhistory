@@ -462,14 +462,18 @@ _DIGEST = {"item": lambda b: b["meta"].get("hash"), "summary": lambda b: summary
            "supersede": lambda b: mark_digest(b["new"], b["at"])}
 
 
+def _held(db, key):
+    """(body, digest) of an item, a summary or a mark as the store holds it now, or (None, None) when it holds none."""
+    body = _READ[key[0]](db, *key[1:])
+    return (body, _DIGEST[key[0]](body)) if body and body.get("rows", True) else (None, None)
+
+
 def as_now(db, key, rec, digest):
     """(record, digest) of a change with its body as the store holds it now, which may be newer than the list, or
     (None, None) where the item, its summary or the mark has gone since: the next push says so."""
     if rec.body is None:
-        body = _READ[key[0]](db, *key[1:])
-        if not body or not body.get("rows", True):
-            return None, None
-        rec, digest = dataclasses.replace(rec, body=body), _DIGEST[key[0]](body)
+        body, digest = _held(db, key)
+        rec = dataclasses.replace(rec, body=body) if body else None
     return rec, digest
 
 
@@ -542,19 +546,29 @@ _WRITE = {"item": _write_item, "gone": lambda db, rec: store.delete_item(db, rec
           "summary": _write_summary, "supersede": _write_mark}
 
 
-def _note_sent(db, rec):
-    """A rebuilt store fills sync_sent from its own records, so its next push sends only real changes."""
-    if rec.kind == "item":
-        state.set_sent(db, rec.key, rec.body["meta"]["hash"])
-    elif rec.kind == "gone":
+def _note_sent(db, rec, written=True):
+    """A rebuilt or restored store fills sync_sent from its own records, so its next push sends only real changes. Where
+    the row `written` is not the record's own, as when today's mask changed it, the digest names both: the next push
+    sends the row, and _changed_here() still knows it as this record's."""
+    if rec.kind == "gone":
         state.drop_sent(db, rec.key)
         state.drop_sent(db, ("summary", rec.source, rec.source_id, ""))
-    elif rec.kind == "summary" and rec.body["rows"]:
-        state.set_sent(db, rec.key, summary_digest(rec.body["rows"]))
-    elif rec.kind == "supersede":
-        state.set_sent(db, rec.key, mark_digest(rec.body["new"], rec.body["at"]))
-    else:
+    elif rec.kind == "summary" and not rec.body["rows"]:
         state.drop_sent(db, rec.key)
+    else:
+        sent, held = _DIGEST[rec.kind](rec.body), _held(db, rec.key)[1] if written else None
+        state.set_sent(db, rec.key, sent if held in (sent, None) else f"{sent} {held}")
+
+
+def _changed_here(db, key):
+    """Whether this store holds something else under `key` than what sync_sent says went out or came back: written,
+    changed or deleted here since, so newer than any record of this computer's that is still to come. A summary goes
+    with its item: one of a text the item no longer has here is out, and one this store lacks may still come."""
+    sent, held = state.sent_digest(db, key), _held(db, key)[1]
+    differs = held != (sent and sent.split()[-1])
+    if key[0] == "summary":
+        return (held is not None and differs) or _changed_here(db, ("item", *key[1:]))
+    return differs
 
 
 def _apply_one(db, rec, own, adopting, cleared, write):
@@ -569,6 +583,10 @@ def _apply_one(db, rec, own, adopting, cleared, write):
         return 0
     have = state.version(db, rec.key)
     if have and rec.v <= have[0]:
+        return 0
+    if mine and _changed_here(db, rec.key):  # read from its source again since: it stays, and the next push sends it
+        state.set_version(db, rec.key, rec.v, gone=rec.kind == "gone")
+        _note_sent(db, rec, written=False)
         return 0
     if rec.kind in ("summary", "supersede") and not item_exists(db, rec.source, rec.source_id):
         if ids.owner(rec.source_id) not in cleared:  # a cleared item never arrives, so the record would wait forever
@@ -591,7 +609,8 @@ def _apply_one(db, rec, own, adopting, cleared, write):
 def apply(db, recs, own, cleared=frozenset(), adopting=False, write=_WRITE):
     """Write records into a store: Item and Gone, then Summary, then Supersede, each only when newer.
 
-    Skips `Item`, `Gone` and `Summary` under `own` and marks `own` made, unless `adopting` (a new or rebuilt store).
+    Skips `Item`, `Gone` and `Summary` under `own` and marks `own` made, unless `adopting` (a new, rebuilt or restored
+    store), which takes each one this computer has not changed since it was sent.
     Skips every record written by an install in `cleared`. `write` maps each kind to the function that writes it into
     this kind of store. Runs inside the caller's transaction. Returns how many records were skipped because an id in
     them holds a secret; the ids themselves are never kept or shown.
@@ -610,12 +629,14 @@ def apply(db, recs, own, cleared=frozenset(), adopting=False, write=_WRITE):
     return skipped
 
 
-def drop_lacking(db, own, present, keep=frozenset()):
+def drop_lacking(db, own, present, members=frozenset(), keep=frozenset()):
     """After a snapshot: delete every item another install owns that the snapshot does not hold, live or tombstoned,
-    except the items of the installs in `keep`. An item no install owns never syncs, so no snapshot holds it, and it
-    stays."""
+    except the items of the installs in `keep`. That is one that came by sync, so it has a version, and one of an
+    install in `members`, whose computer sends what it holds itself. Any other never synced, such as one this computer
+    read under an earlier install id: no snapshot holds it, and it stays, as does an item no install owns."""
     for s, i in db.execute(f"SELECT DISTINCT source, source_id FROM docs WHERE NOT {OWNED}", owned_args(own)).fetchall():
-        if (s, i) not in present and has_owner(i) and ids.owner(i) not in keep:
+        if (s, i) not in present and has_owner(i) and ids.owner(i) not in keep and (
+                ids.owner(i) in members or state.version(db, ("item", s, i, ""))):
             store.delete_item(db, s, i)
 
 

@@ -808,10 +808,6 @@ class SyncClient:
         except Refused as exc:
             return self._refuse("the roster", str(exc))
         self._clear_removed()
-        adopting = state.get(self.db, "adopting")
-        if adopting is None:
-            adopting = not state.has_sent(self.db)
-            state.put(self.db, "adopting", adopting)
         cursor = state.get(self.db, "cursor", 0)
         snap = st["snapshot"]
         # What each computer told the app the relay holds, asked before any pack is listed: an honest relay serves all
@@ -819,6 +815,13 @@ class SyncClient:
         listed = self._listed()
         confirmed = self._reach(listed)
         active = {d: dev["chain"]["dseq"] for d, dev in listed.items() if dev["chain"]["dseq"] and not dev["revoked_on"]}
+        adopting = state.get(self.db, "adopting")
+        if not adopting:
+            # A store with nothing sent is new or rebuilt. One this computer sent packs past is a backup put back: it
+            # takes those packs too, before it sends any, or their items would be missing here and from its snapshots.
+            adopting = (adopting is None and not state.has_sent(self.db)
+                        or active.get(self.device_id, 0) > self._signing_head()[0])
+            state.put(self.db, "adopting", adopting)
         skipped, taken = 0, set()  # every snapshot this pull read, so a relay cannot keep handing back old ones
         if snap and cursor < snap["through"]:
             try:
@@ -1069,7 +1072,8 @@ class SyncClient:
             if behind:
                 skipped = records.apply(self.db, recs, self.prefix, removed.cleared | self._cleared_here(), adopting)
                 records.drop_lacking(self.db, self.prefix,
-                                     {(r.source, r.source_id) for r in recs if r.kind in ("item", "gone")}, keep)
+                                     {(r.source, r.source_id) for r in recs if r.kind in ("item", "gone")},
+                                     {e["prefix"] for e in self.roster.active()}, keep)
                 for a in behind:
                     state.set_head(self.db, a, *listed[a])
             if state.get(self.db, "cursor", 0) < snap["through"]:
