@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from kb import ai, check, mask, search, store
+from kb.ai import cli as cli_plugins
 from tests.speed import scaled
 from tests.support import (FakeModel, TRAITS, add_item, open_db, parse_config, plan_and_pick, scratch_paths,
                            unused_model)
@@ -595,6 +596,31 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(model.systems.count(check.PICK_SYSTEM), 1)
         entry = self.log_entries()[-1]
         self.assertEqual((entry["fallback"], entry["error"]), (True, None))
+
+    def test_a_fast_plan_with_no_query_in_it_uses_the_fallback(self):
+        self.fallback_store()
+        traits = TRAITS._replace(hedge_after=HEDGE, check_budget=BUDGET, fallback_after=HEDGE)
+        for answer in ('{"query": ""}', '{"query": 7}', "no json here"):
+            with self.subTest(answer):
+                model = plan_and_pick("Pelican", plan_text=answer, traits=traits)
+                self.assertIn("/archive/test:words", self.ask(ASK, session=answer, model=model))
+                self.assertEqual(model.systems, [check.QUERY_SYSTEM, check.PICK_SYSTEM])
+                entry = self.log_entries()[-1]
+                self.assertEqual((entry["fallback"], entry["error"]), (True, None))
+
+    def test_a_plan_with_no_query_after_the_fallback_started_does_not_start_it_again(self):
+        self.fallback_store()
+        model = self.slow_plan(2 * HEDGE, plan_and_pick("Pelican", plan_text='{"query": ""}'))
+        model.traits = model.traits._replace(fallback_after=HEDGE / 2)
+        self.assertIn("/archive/test:words", self.ask(ASK, model=model))
+        self.assertEqual(model.systems.count(check.PICK_SYSTEM), 1)
+
+    def test_a_fast_plan_with_no_query_from_a_command_line_model_stays_an_error(self):
+        self.fallback_store()
+        model = plan_and_pick("Pelican", plan_text='{"query": ""}', traits=cli_plugins.TRAITS)
+        self.assertEqual(self.ask(ASK, model=model), "")
+        self.assertEqual(model.systems, [check.QUERY_SYSTEM])
+        self.assertEqual((self.log_entries()[-1]["error"], self.log_entries()[-1]["fallback"]), ("BadAnswer", False))
 
     def test_a_model_with_no_hedge_has_no_fallback(self):
         self.fallback_store()

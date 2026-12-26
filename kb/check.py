@@ -95,15 +95,21 @@ def prompt_text(message, before):
 
 def plan(text, model, timeout, hedge_after, when_slow=None):
     """The search query for the prompt text (prompt_text), or None for no search. when_slow() runs after the model's
-    fallback_after seconds, or as the call's hedge goes out (ai.hedged)."""
+    fallback_after seconds, or as the call's hedge goes out (ai.hedged). With a model that has a fallback_after, it also
+    runs when the answer holds no query, so it can run twice."""
     slow_after = getattr(getattr(model, "traits", None), "fallback_after", None)
-    answer = ai.ask_json(model, Prompt(QUERY_SYSTEM, text), timeout, "query", "search", hedge_after=hedge_after,
-                         when_slow=when_slow, slow_after=slow_after)
-    if answer.get("search") is False:
-        return None
-    query = answer.get("query")
-    if not isinstance(query, str) or not query.strip():
-        raise BadAnswer("no query in the answer")
+    try:
+        answer = ai.ask_json(model, Prompt(QUERY_SYSTEM, text), timeout, "query", "search", hedge_after=hedge_after,
+                             when_slow=when_slow, slow_after=slow_after)
+        if answer.get("search") is False:
+            return None
+        query = answer.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise BadAnswer("no query in the answer")
+    except BadAnswer:
+        if when_slow and slow_after is not None:
+            when_slow()
+        raise
     return mask(query.strip())[:200]
 
 
@@ -128,7 +134,7 @@ def lookup_with(search_fn, message, before, session, seen, model, budget, hedge_
     that fails or runs out of time is the one missing.
 
     Models run slow in bursts, every call at once, so the plan's hedge copy is no faster. When the plan is slow (the
-    model's fallback_after) or its hedge goes out, a fallback (_Fallback) starts beside the plan; its stages are
+    model's fallback_after), its hedge goes out or its answer holds no query, a fallback (_Fallback) starts; its stages are
     "fallback_search" and "fallback_pick". The result is the plan's path when it ends with one before the deadline. If
     it fails or runs out of time, the result is the fallback's when that has finished, and the failure is raised when
     it has not."""
@@ -178,7 +184,9 @@ class _Fallback:
         self.stages = {}  # its own: the pick thread writes here while the lookup's stages are being logged
 
     def start(self):
-        """Never raises: a failure here leaves the plan to go on alone."""
+        """Never raises: a failure here leaves the plan to go on alone. A second call does nothing."""
+        if self.query is not None:
+            return
         try:
             self.query = local_query(self.message)
             if not self.query or self.deadline <= time.monotonic():
