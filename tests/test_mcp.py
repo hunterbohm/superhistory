@@ -670,8 +670,8 @@ class ReadOnlyTest(StoreCase):
 
         def while_copying(src, dst):
             original(src, dst)
-            if not moved:
-                moved.append(1)
+            moved.append(os.path.basename(src))
+            if len(moved) == 1:
                 os.utime(os.path.join(folder, "superhistory.sqlite-wal"), ns=(2, 2))
 
         store._copy_file = while_copying
@@ -679,6 +679,7 @@ class ReadOnlyTest(StoreCase):
         reply, = self.talk(tool(1, "search", query="osprey"))
         self.assertIn("Osprey", reply["result"]["content"][0]["text"])
         self.assertEqual(len(self.copies()), 1)
+        self.assertEqual(moved, ["superhistory.sqlite", "superhistory.sqlite-wal"] * 2, "found changed and copied again")
 
     def test_a_store_that_keeps_changing_is_a_tool_error_not_a_write(self):
         original = store._stamp
