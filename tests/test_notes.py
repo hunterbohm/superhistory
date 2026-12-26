@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from kb import config, ingest, search, store
-from kb.sources import Excludes
+from kb.sources import Excludes, notes
 
 LOG = logging.getLogger("superhistory-test-notes")
 LOG.addHandler(logging.NullHandler())
@@ -476,8 +476,35 @@ class MountsTest(NotesCase):
         with self.assertRaises(FileNotFoundError):
             ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside}))
 
+    def test_a_path_with_a_dot_part_or_a_repeated_slash_names_the_same_folder(self):
+        write(self.outside, "a.md", "rules")
+        for path, inside in (("./Agents", "Agents"), ("Agents/.", "Agents"), ("Agents/", "Agents"),
+                             ("Agents//sub", "Agents/sub"), ("./Agents/./sub/", "Agents/sub")):
+            with self.subTest(path=path):
+                items = self.events({path: self.outside})
+                self.assertEqual({i: item.content for i, item in items.items()},
+                                 {f"{inside}/a.md": f"Field Notes/{inside}\n\nrules"})
+                live = ingest.LocalReader().live_ids(mounted(self.root, {path: self.outside}))
+                self.assertEqual(live, [f"{inside}/a.md"])
+
+    def test_two_paths_that_name_one_folder_lose_neither_mount(self):
+        write(self.outside, "a.md", "rules")
+        other = os.path.join(self.tmp.name, "other")
+        write(other, "b.md", "more")
+        live = ingest.LocalReader().live_ids(mounted(self.root, {"Agents": self.outside, "./Agents": other}))
+        self.assertIn("Agents/a.md", live)
+
+    def test_notes_stored_under_an_unclean_path_are_stored_under_the_clean_one_in_the_same_run(self):
+        write(self.outside, "a.md", "walrus rules", mtime=time.time() - 3600)
+        db, mounts = self.database(), {"Agents//sub": self.outside}
+        with mock.patch.object(notes, "_clean", str):  # as the versions before this rule read it
+            ingest.run_unit(db, mounted(self.root, mounts), "m1", ingest.LocalReader(), LOG, "m1:")
+        self.assertEqual(self.stored(db), {"m1:Agents//sub/a.md"})
+        ingest.run_unit(db, mounted(self.root, mounts), "m1", ingest.LocalReader(), LOG, "m1:")
+        self.assertEqual(self.stored(db), {"m1:Agents/sub/a.md"})
+
     def test_a_mount_must_name_a_folder_inside(self):
-        for bad in ("../elsewhere", "/abs", ""):
+        for bad in ("../elsewhere", "/abs", "", ".", "./", "Agents/../../x"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 ingest.LocalReader().live_ids(mounted(self.root, {bad: self.outside}))
 

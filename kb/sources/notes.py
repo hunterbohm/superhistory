@@ -23,6 +23,20 @@ class Options:
     # one that an old path or a sync tool makes again, empty or with one note, must not cost the moved ones.
     mounts: Dict[str, str] = field(default_factory=dict)
 
+    def __post_init__(self):
+        # Cleaned here, not where they are used: a config this changes is then read in full (ingest.settings_digest), so
+        # notes stored under "Agents//sub" are stored under "Agents/sub" before the old ids are pruned.
+        cleaned = {_clean(inside): outside for inside, outside in self.mounts.items()}
+        if len(cleaned) == len(self.mounts):  # else two name one folder, and cleaning would drop one of them
+            object.__setattr__(self, "mounts", cleaned)
+
+
+def _clean(inside):
+    """A mount's path without "." parts and repeated slashes; "./Agents" would match the default exclude ".*"."""
+    if os.path.isabs(inside):
+        return inside  # _mounts refuses it
+    return "/".join(part for part in inside.split("/") if part not in ("", "."))
+
 
 def _root(options):
     return os.path.expanduser(options.path)
@@ -39,7 +53,7 @@ def _url(options):
 def _mounts(options):
     """(folder, the path it is read at) for each mount."""
     for inside, outside in sorted(options.mounts.items()):
-        if os.path.isabs(inside) or ".." in inside.split("/") or not inside.strip("/"):
+        if os.path.isabs(inside) or ".." in inside.split("/") or not _clean(inside):
             raise ValueError(f"a mount's path must be a folder inside {options.path}: {inside!r}")
         yield os.path.expanduser(outside), inside.strip("/")
 
